@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Steady</string>
+    <string name="widget_today_desc">Today: calories, protein, water and quick buttons</string>
+    <string name="widget_protein_desc">Protein so far today</string>
+    <string name="widget_grocery_desc">Your grocery list</string>
+    <string name="shortcut_water">Log water</string>
+    <string name="shortcut_food">Log food</string>
+    <string name="shortcut_today">Open today</string>
+</resources>

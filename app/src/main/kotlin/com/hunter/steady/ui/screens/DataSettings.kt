@@ -1,0 +1,110 @@
+package com.hunter.steady.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.hunter.steady.data.AndroidBackup
+import com.hunter.steady.data.db.GraphMapper
+import com.hunter.steady.domain.LegacyBackup
+import com.hunter.steady.domain.SteadyGraph
+import com.hunter.steady.platform.PhotoStore
+import com.hunter.steady.platform.ProtectedArea
+import com.hunter.steady.platform.Reminders
+import com.hunter.steady.platform.SecretStore
+import com.hunter.steady.ui.AppViewModel
+import com.hunter.steady.ui.LocalActivity
+import com.hunter.steady.ui.components.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+
+@Composable
+fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val activity = LocalActivity.current
+    var includeCycle by remember { mutableStateOf(false) }; var includePhotos by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }; var status by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var legacyZone by remember { mutableStateOf(ZoneId.systemDefault().id) }
+    var confirmErase by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch { status = runCatching { withContext(Dispatchers.IO) { val bytes = AndroidBackup.export(ctx, vm.repo.graph!!, includeCycle, includePhotos, password.ifBlank { null })
+            ctx.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }; "Backup saved." }.getOrElse { "Export failed: ${it.message}" } }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
+            val head = bytes.decodeToString(0, minOf(bytes.size, 4000))
+            if (head.contains("\"steady-android\"")) {
+                when (val r = AndroidBackup.read(bytes, password.ifBlank { null })) {
+                    AndroidBackup.Read.NeedsPassword -> status = "This backup is password-protected. Type the password above and import again."
+                    is AndroidBackup.Read.Bad -> status = r.why
+                    is AndroidBackup.Read.Ok -> {
+                        val c = r.archive.manifest.counts.filterValues { it > 0 }.entries.joinToString(", ") { "${it.value} ${it.key}" }
+                        pendingImport = "Replace everything on this phone with this backup?\n$c" to {
+                            scope.launch {
+                                val store = PhotoStore(ctx)
+                                r.archive.photos.forEach { (name, b64) -> runCatching { store.file(name).writeBytes(java.util.Base64.getDecoder().decode(b64)) } }
+                                val graph = GraphMapper.toGraph(r.archive.rows)
+                                vm.repo.mutate { cur -> cur.profile = graph.profile; cur.plan = graph.plan
+                                    listOf(cur.savedMeals to graph.savedMeals).forEach { (a, b) -> a.clear(); a.addAll(b) }
+                                    cur.assignments.clear(); cur.assignments.addAll(graph.assignments); cur.prepSessions.clear(); cur.prepSessions.addAll(graph.prepSessions)
+                                    cur.batches.clear(); cur.batches.addAll(graph.batches); cur.purchases.clear(); cur.purchases.addAll(graph.purchases)
+                                    cur.extras.clear(); cur.extras.addAll(graph.extras); cur.windows.clear(); cur.windows.addAll(graph.windows) }
+                                status = "Restored. Re-enter your AI key, PIN, Health Connect and reminder choices — those never travel in a backup."
+                            }
+                        }
+                    }
+                }
+            } else {
+                runCatching { LegacyBackup.parse(bytes, ZoneId.of(legacyZone), vm.tc.now()) }.fold({ res ->
+                    val rp = res.report
+                    pendingImport = buildString {
+                        appendLine("iPhone backup v${rp.version}: ${rp.days} days, ${rp.foods} foods, ${rp.workouts} workouts, ${rp.photos} photos, ${rp.presets} workouts, ${rp.schedule} schedule slots, ${rp.supplements} supplements.")
+                        if (g.plan?.days?.isNotEmpty() == true) appendLine("This REPLACES the journal on this phone.")
+                        appendLine("Not in this file (set up again):"); rp.missing.forEach { appendLine("• $it") }
+                        rp.warnings.forEach { appendLine("⚠ $it") }
+                    } to {
+                        scope.launch {
+                            val store = PhotoStore(ctx); res.photos.forEach { (n, b) -> store.file(n).writeBytes(b) }
+                            vm.repo.mutate { cur -> cur.profile = res.graph.profile; cur.plan = res.graph.plan }
+                            status = "Imported from iPhone. Check Settings → Mode, Daily targets and Privacy — those weren't in the file."
+                        }
+                    }
+                }, { status = it.message })
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Export", fontWeight = FontWeight.SemiBold)
+        LabeledSwitch("Include progress photos", includePhotos, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.PHOTOS) { ok, _ -> if (ok) includePhotos = true } else includePhotos = false })
+        LabeledSwitch("Include cycle log", includeCycle, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.CYCLE) { ok, _ -> if (ok) includeCycle = true } else includeCycle = false }, "Off by default — the cycle log is meant to stay on this phone.")
+        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password (optional, recommended)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+        Dim("A lost password can't be recovered. Without one the file is readable by anyone who gets it.")
+        Button(onClick = { exportLauncher.launch("steady-backup-${vm.today}.json") }) { Text("Export backup") }
+        Text("Import", fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(legacyZone, { legacyZone = it }, Modifier.fillMaxWidth(), label = { Text("iPhone backup time zone (e.g. America/Chicago)") }, singleLine = true)
+        Dim("Steady for iPhone backups (.75-backup.json) record days as midnight in the phone's zone. Pick the zone it was in so no day shifts.")
+        OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) { Text("Import a backup…") }
+        status?.let { Text(it) }
+        Text("Erase", fontWeight = FontWeight.SemiBold)
+        OutlinedButton(onClick = { confirmErase = true }) { Text("Erase everything on this phone") }
+    }
+    pendingImport?.let { (msg, go) -> AlertDialog(onDismissRequest = { pendingImport = null }, title = { Text("Import preview") }, text = { Text(msg) },
+        confirmButton = { TextButton(onClick = { pendingImport = null; go() }) { Text("Import") } }, dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } }) }
+    if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false }, title = { Text("Erase everything?") },
+        text = { Text("Deletes the journal, photos, recipes, plans, reminders, settings, AI key and PIN from this phone. It can't be undone. Export first if you might want it back.") },
+        confirmButton = { TextButton(onClick = { confirmErase = false; scope.launch {
+            Reminders.cancelAll(ctx); PhotoStore(ctx).dir.deleteRecursively(); SecretStore(ctx).clearAll(); vm.lock.clearPin(); vm.settingsStore.clear(); vm.repo.eraseAll()
+            ctx.cacheDir.deleteRecursively() } }) { Text("Erase") } }, dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } })
+}

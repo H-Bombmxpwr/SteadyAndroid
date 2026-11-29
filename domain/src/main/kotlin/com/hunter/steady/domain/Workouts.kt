@@ -1,0 +1,223 @@
+package com.hunter.steady.domain
+
+import kotlinx.serialization.Serializable
+import java.net.URLEncoder
+import java.time.LocalDate
+
+// Port of 75/Services/ExerciseDatabase.swift, CustomExerciseLookup.swift, Progression.swift,
+// LevelUpView.nextName (ExerciseExtras.swift) and Shared/WidgetLayout.swift (pure parts).
+
+/** One exercise from the bundled free-exercise-db extract (public domain). Field names match Exercises.json. */
+@Serializable
+data class Exercise(
+    val n: String, val c: String, val m: List<String> = emptyList(), val e: String? = null, val l: String? = null,
+    val i: List<String> = emptyList(), val p: String? = null, val k: Int? = null, val u: Boolean? = null,
+) {
+    val name get() = n
+    val isCustom get() = u == true
+    val photoURLs: List<String> get() {
+        val id = p ?: return emptyList()
+        // `.urlPathAllowed` keeps "/" etc.; spaces → %20.
+        val encoded = id.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        return (0 until (k ?: 0)).map { "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/$encoded/$it.jpg" }
+    }
+    val muscles get() = m.joinToString(", ") { it.replaceFirstChar { c -> c.uppercase() } }
+    val detail: String get() {
+        val parts = mutableListOf(m.firstOrNull()?.cap() ?: c.cap())
+        if (e != null && e != "body only") parts.add(e.split(" ").joinToString(" ") { it.cap() })
+        else if (e == "body only") parts.add("Bodyweight")
+        l?.let { parts.add(it.cap()) }
+        return parts.joinToString(" · ")
+    }
+    private fun String.cap() = split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+}
+
+class ExerciseDatabase(val exercises: List<Exercise>) {
+    val muscleGroups: List<String> get() = exercises.flatMap { it.m }.toSet().sorted()
+    fun byName(name: String) = exercises.firstOrNull { it.n == name }
+
+    fun search(query: String, muscle: String? = null, limit: Int = 80, extra: List<Exercise> = emptyList()): List<Exercise> {
+        val tokens = query.lowercase().split(" ").filter { it.isNotEmpty() }
+        var pool = extra + exercises
+        if (muscle != null) pool = pool.filter { muscle in it.m }
+        if (tokens.isEmpty()) return pool.sortedBy { it.n }.take(limit)
+        val scored = mutableListOf<Pair<Exercise, Int>>()
+        for (item in pool) {
+            val name = item.n.lowercase()
+            if (!tokens.all { name.contains(it) }) continue
+            var score = 0
+            val words = name.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+            for (t in tokens) if (t in words || (t + "s") in words) score -= 10_000
+            score += name.length
+            scored.add(item to score)
+        }
+        return scored.sortedBy { it.second }.take(limit).map { it.first }
+    }
+
+    companion object {
+        fun parse(json: String) = ExerciseDatabase(FoodJSON.json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(Exercise.serializer()), json))
+    }
+}
+
+fun CustomExercise.asExercise() = Exercise(n = name, c = category, m = if (muscle.isEmpty()) emptyList() else listOf(muscle),
+    e = equipment.ifEmpty { null }, l = null, i = steps, p = null, k = null, u = true)
+
+fun Plan.customExercise(named: String) = customExercises.firstOrNull { it.name.equals(named, ignoreCase = true) }
+fun Plan.exercise(named: String, db: ExerciseDatabase?) = customExercise(named)?.asExercise() ?: db?.byName(named)
+
+object WorkoutTemplates {
+    data class TemplateExercise(val name: String, val sets: Int, val reps: Int)
+    data class Template(val name: String, val summary: String, val category: WorkoutCategory, val minutes: Int, val exercises: List<TemplateExercise>)
+    data class Program(val name: String, val summary: String, val workouts: List<Template>)
+
+    val programs = listOf(
+        Program("StrongLifts 5×5", "Two alternating full-body barbell days, 3×/week. Add 5 lb when you complete all sets.", listOf(
+            Template("5×5 Workout A", "Squat · Bench · Row", WorkoutCategory.STRENGTH, 60, listOf(
+                TemplateExercise("Barbell Squat", 5, 5), TemplateExercise("Barbell Bench Press - Medium Grip", 5, 5), TemplateExercise("Bent Over Barbell Row", 5, 5))),
+            Template("5×5 Workout B", "Squat · Press · Deadlift", WorkoutCategory.STRENGTH, 60, listOf(
+                TemplateExercise("Barbell Squat", 5, 5), TemplateExercise("Standing Military Press", 5, 5), TemplateExercise("Barbell Deadlift", 1, 5))))),
+        Program("Push / Pull / Legs", "The classic 3-day split — run it 3–6 days a week.", listOf(
+            Template("Push Day", "Chest, shoulders, triceps", WorkoutCategory.STRENGTH, 60, listOf(
+                TemplateExercise("Barbell Bench Press - Medium Grip", 4, 8), TemplateExercise("Barbell Shoulder Press", 3, 10),
+                TemplateExercise("Dips - Triceps Version", 3, 10), TemplateExercise("Triceps Pushdown", 3, 12))),
+            Template("Pull Day", "Back and biceps", WorkoutCategory.STRENGTH, 60, listOf(
+                TemplateExercise("Barbell Deadlift", 3, 5), TemplateExercise("Pullups", 3, 8),
+                TemplateExercise("Bent Over Barbell Row", 3, 10), TemplateExercise("Barbell Curl", 3, 12))),
+            Template("Leg Day", "Quads, hamstrings, calves", WorkoutCategory.STRENGTH, 60, listOf(
+                TemplateExercise("Barbell Squat", 4, 8), TemplateExercise("Romanian Deadlift", 3, 10),
+                TemplateExercise("Leg Press", 3, 12), TemplateExercise("Standing Calf Raises", 3, 15))))),
+        Program("Couch to 5K", "Run/walk intervals 3×/week — start with week 1 and stretch the run segments as it gets easy.", listOf(
+            Template("C25K Run/Walk", "5 min warm-up walk, then alternate 60 s jogging / 90 s walking for 20 min", WorkoutCategory.CARDIO, 30, listOf(
+                TemplateExercise("Walking, Treadmill", 1, 1), TemplateExercise("Jogging, Treadmill", 8, 1))))),
+    )
+
+    fun apply(t: Template, plan: Plan, now: java.time.Instant): WorkoutPreset {
+        val preset = WorkoutPreset(name = t.name, defaultMinutes = t.minutes, category = t.category, notes = t.summary, createdAt = now)
+        t.exercises.forEachIndexed { i, e -> preset.exercises.add(PresetExercise(name = e.name, orderIndex = i, sets = e.sets, reps = e.reps)) }
+        plan.presets.add(preset)
+        return preset
+    }
+}
+
+object Progression {
+    data class LoggedSet(val reps: Int, val weight: Double?)
+    data class Session(val date: LocalDate, val sets: List<LoggedSet>)
+    sealed class Verdict { object Ready : Verdict(); data class NotYet(val setsHit: Int) : Verdict(); object NoHistory : Verdict() }
+    data class Suggestion(val verdict: Verdict, val weight: Double?, val reps: Int, val note: String)
+
+    fun lastSession(name: String, plan: Plan): Session? =
+        plan.days.sortedByDescending { it.date }.asSequence().mapNotNull { d ->
+            val sets = d.workouts.flatMap { it.sets }.filter { it.exerciseName.equals(name, ignoreCase = true) }
+            if (sets.isEmpty()) null else Session(d.date, sets.sortedBy { it.setIndex }.map { LoggedSet(it.reps, it.weightLbs) })
+        }.firstOrNull()
+
+    fun defaultIncrement(exercise: Exercise?): Double {
+        val lower = setOf("quadriceps", "glutes", "hamstrings", "adductors", "abductors")
+        val muscles = exercise?.m
+        if (muscles.isNullOrEmpty()) return 5.0
+        return if (muscles.any { it in lower }) 10.0 else 5.0
+    }
+
+    private fun f(v: Double) = formatSwiftNumber(v)
+
+    fun suggest(sets: Int, reps: Int, weight: Double?, increment: Double, range: IntRange? = null,
+                dropToBottom: Boolean = true, last: Session?): Suggestion {
+        val weighted = (weight ?: 0.0) > 0
+        if (last == null) return Suggestion(Verdict.NoHistory, weight, reps, "Log this exercise once to get a suggestion.")
+        val atWeight = last.sets.filter { !weighted || (it.weight ?: 0.0) >= (weight ?: 0.0) }
+        val hit = atWeight.count { it.reps >= reps }
+        if (range != null && hit >= sets) {
+            val counted = atWeight.map { it.reps }.sortedDescending().take(sets)
+            val achieved = counted.minOrNull() ?: reps
+            if (achieved >= range.last) {
+                if (!weighted || weight == null) return Suggestion(Verdict.Ready, weight, range.last,
+                    "Every set at the top of ${range.first}–${range.last} — time for a harder variation or some added weight.")
+                val next = weight + increment
+                val r = if (dropToBottom) range.first else reps
+                val tail = if (dropToBottom) ", back to ${range.first} reps" else ""
+                return Suggestion(Verdict.Ready, next, r, "Every set hit ${range.last} at ${f(weight)} lb — go to ${f(next)} lb$tail.")
+            }
+            val nextReps = minOf(range.last, maxOf(reps, achieved) + 1)
+            val at = if (weighted) " at ${f(weight!!)} lb" else ""
+            return Suggestion(Verdict.Ready, weight, nextReps, "Every set hit $achieved$at — aim for ${sets}×$nextReps next, working up to ${range.last}.")
+        }
+        if (hit >= sets) {
+            if (weighted && weight != null) {
+                val next = weight + increment
+                return Suggestion(Verdict.Ready, next, reps, "Hit all ${sets}×$reps at ${f(weight)} lb — go to ${f(next)} lb.")
+            }
+            return Suggestion(Verdict.Ready, weight, reps + 1, "Hit all ${sets}×$reps — add a rep: ${sets}×${reps + 1}.")
+        }
+        val at = if (weighted) " at ${f(weight!!)} lb" else ""
+        return Suggestion(Verdict.NotYet(hit), weight, reps, "$hit of $sets sets hit $reps reps$at last time — stay here until they all do.")
+    }
+
+    fun suggest(ex: PresetExercise, plan: Plan, db: ExerciseDatabase?) = suggest(ex.sets, ex.reps, ex.weightLbs,
+        ex.incrementLbs ?: defaultIncrement(plan.exercise(ex.name, db)), ex.repRange, ex.dropToBottomOnIncrease, lastSession(ex.name, plan))
+
+    /** `LevelUpView.nextName(after:existing:)` */
+    fun nextName(after: String, existing: Set<String>): String {
+        var base = after; var n = 2
+        val last = after.split(" ").filter { it.isNotEmpty() }.lastOrNull()
+        val k = last?.toIntOrNull()
+        if (last != null && k != null) { base = after.dropLast(last.length).trim(); n = k + 1 }
+        while ("$base $n" in existing) n += 1
+        return "$base $n"
+    }
+}
+
+// MARK: Widget layout (pure)
+
+enum class WidgetMetric(val raw: String, val label: String) {
+    CALORIES("calories", "Calories"), PROTEIN("protein", "Protein"), WATER("water", "Water"),
+    CARBS("carbs", "Carbs"), WORKOUT("workout", "Workout"), WEIGHT("weight", "Weight");
+    companion object { fun from(raw: String?) = entries.firstOrNull { it.raw == raw } }
+}
+
+enum class WidgetSize(val raw: String, val capacity: Int) { SMALL("small", 1), MEDIUM("medium", 3), LARGE("large", 6) }
+
+/** Deep links keep the source's paths; Android uses the `steady://` scheme (DECISIONS.md). */
+enum class WidgetAction(val raw: String, val label: String, val shortLabel: String, val path: String?) {
+    LOG_FOOD("logFood", "Log food", "Food", "log-food"), LOG_WATER("logWater", "Add water", "Water", null),
+    LOG_WORKOUT("logWorkout", "Log workout", "Workout", "log-workout"), TODAY("today", "Today", "Today", "today"),
+    DAY_PLAN("dayPlan", "Day plan", "Plan", "day-plan"), CALENDAR("calendar", "Calendar", "Calendar", "calendar");
+    val url get() = path?.let { "steady://$it" }
+    companion object { fun from(raw: String?) = entries.firstOrNull { it.raw == raw } }
+}
+
+object WidgetLayout {
+    const val BUTTON_CAPACITY = 3
+    val DEFAULT_BUTTONS = listOf(WidgetAction.LOG_FOOD, WidgetAction.TODAY, WidgetAction.LOG_WATER)
+    const val PROTEIN_BUTTON_CAPACITY = 2
+    val DEFAULT_PROTEIN_BUTTONS = listOf(WidgetAction.LOG_FOOD, WidgetAction.TODAY)
+    val proteinTapChoices get() = WidgetAction.entries.filter { it.url != null }
+
+    fun defaults(size: WidgetSize, trackedGoals: List<String>?): List<WidgetMetric> {
+        val tracked = (trackedGoals ?: DailyGoal.entries.map { it.raw }).toSet()
+        val order = mutableListOf<WidgetMetric>()
+        if (DailyGoal.CALORIES.raw in tracked) order.add(WidgetMetric.CALORIES)
+        if (DailyGoal.PROTEIN.raw in tracked) order.add(WidgetMetric.PROTEIN)
+        if (DailyGoal.WATER.raw in tracked) order.add(WidgetMetric.WATER)
+        if (DailyGoal.WORKOUT.raw in tracked) order.add(WidgetMetric.WORKOUT)
+        for (extra in listOf(WidgetMetric.WEIGHT, WidgetMetric.CARBS, WidgetMetric.CALORIES, WidgetMetric.PROTEIN, WidgetMetric.WATER, WidgetMetric.WORKOUT))
+            if (extra !in order) order.add(extra)
+        return order.take(size.capacity)
+    }
+
+    fun metrics(size: WidgetSize, custom: List<String>?, trackedGoals: List<String>?): List<WidgetMetric> {
+        val picked = custom?.mapNotNull { WidgetMetric.from(it) }?.take(size.capacity)
+        return if (picked.isNullOrEmpty()) defaults(size, trackedGoals) else picked
+    }
+
+    fun buttons(size: WidgetSize, custom: List<String>?): List<WidgetAction> {
+        if (size == WidgetSize.SMALL) return emptyList()
+        val picked = custom?.mapNotNull { WidgetAction.from(it) } ?: emptyList()
+        return if (picked.isEmpty()) DEFAULT_BUTTONS else picked.take(BUTTON_CAPACITY)
+    }
+
+    fun proteinTap(raw: String?): WidgetAction = WidgetAction.from(raw)?.takeIf { it.url != null } ?: WidgetAction.LOG_FOOD
+    fun proteinButtons(custom: List<String>?): List<WidgetAction> {
+        val picked = custom?.mapNotNull { WidgetAction.from(it) } ?: emptyList()
+        return if (picked.isEmpty()) DEFAULT_PROTEIN_BUTTONS else picked.take(PROTEIN_BUTTON_CAPACITY)
+    }
+}

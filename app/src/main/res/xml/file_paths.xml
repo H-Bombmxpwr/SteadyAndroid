@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the scratch folders used for explicit exports and camera capture are shareable. Private photos are never exposed. -->
+<paths>
+    <cache-path name="share" path="share/" />
+    <cache-path name="capture" path="capture/" />
+</paths>

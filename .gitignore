@@ -1,0 +1,16 @@
+.gradle/
+build/
+local.properties
+*.keystore
+*.jks
+keystore.properties
+google-services.json
+secrets.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+backend/functions/node_modules/
+backend/functions/lib/
+keystore/
+dist/
