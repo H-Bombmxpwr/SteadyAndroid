@@ -1,41 +1,62 @@
 # Steady for Android
 
-Native Kotlin + Jetpack Compose port of the Steady iPhone app (Xcode project `75`, read-only source at
-`/Users/hunter/Swift/75`, revision `53eab913d5756b650a652f2274e07daa2c8685b3`).
+**A private, local-first nutrition and fitness tracker — adapted from Steady for iPhone.**
 
-Local-first nutrition, training, meal-planning and health tracker with three modes (Weight Loss, Athlete,
-General Health) and five tabs (Dashboard, Day Plan, Stats, Calendar, Workouts).
+`Android 9+` · `Kotlin` · `Jetpack Compose` · `Room` · `Health Connect` · `Glance`
 
-## Give it to a friend (sideload)
+Three modes — **Weight Loss**, **Athlete**, and **General Health** — share food logging, an adaptive calorie budget, workout programming, training fuel, meal planning, groceries and progress tracking. The five tabs are Dashboard, Day Plan, Stats, Calendar and Workouts.
 
-1. Send `dist/Steady-1.0.0.apk` (SHA-256 in `dist/Steady-1.0.0.apk.sha256`).
-2. On their Android phone (Android 9 or newer): open the file → allow "Install unknown apps" for the app they
-   opened it from (Files, Gmail, Drive…) → Install. Play Protect may warn that the app is from an unknown
-   developer; that's expected for apps not from the Play Store.
-3. Updates: build a newer `versionCode` signed with the **same** key (`keystore/steady-release.jks` +
-   `keystore.properties`). Back both up — a lost key means friends must uninstall (losing local data unless they
-   export a backup first) to install a newly-signed build.
+## Download a signed APK
 
-Everything works offline with no account. Optional: AI food estimates need the user's own free Gemini key
-(Settings → AI & estimates). Friends is not available in this build (needs a backend — see `docs/OWNER_SETUP.md`).
+Every push triggers [Signed Android APK](https://github.com/H-Bombmxpwr/SteadyAndroid/actions/workflows/android-apk.yml). Open a successful run, download the **Steady-Android-RUN-SHA** artifact, unzip it, and install the APK on Android 9 or newer. Each artifact includes a SHA-256 checksum and is retained for 90 days. GitHub sign-in is needed to download artifacts; the extracted APK can be shared directly.
+
+**Owner: configure the four signing secrets once** using [Builds & downloads](docs/ci-builds.md#one-time-signing-setup). CI uses the existing release key and increasing version codes so updates preserve installed users' data. A missing signing secret fails the build rather than producing an unsigned download.
+
+See [installation instructions](INSTALL_INSTRUCTIONS.md) for phone setup. Local APKs can still be built with the ignored `keystore.properties`; keep the key and passwords backed up privately.
+
+## Highlights
+
+- **Adaptive targets** from intake and weight trends, plus training-day calories and hydration.
+- **Food logging** by description, photo, recipe link, barcode, database search, saved food or manual entry. Gemini needs your own key; manual logging works offline, while food search and barcode lookup need a connection.
+- **Workout builder** with 873 bundled exercises, templates, set logging and progressive overload.
+- **Athlete tools** for TrainingPeaks/iCalendar imports, sweat tests, weather and training fuel.
+- **Manual meal planning** with recipes, prep, leftovers, groceries and purchase history.
+- **Android integrations**: Health Connect import/write controls, home-screen widgets, launcher shortcuts and local reminders.
+- **Privacy**: local storage, optional biometrics/PIN, and manual backups with optional password protection. Android automatic backup is disabled.
+
+Friends, system-calendar export, complete AI planning/coaching and the Month in Review poster are not available yet. The [parity matrix](docs/FEATURE_PARITY.md) and [build status](docs/BUILD_STATUS.md) record implementation and device-verification limits.
+
+## Documentation
+
+Start at [the Android guide](docs/index.md): [modes](docs/modes.md), [getting started](docs/getting-started.md), [food logging](docs/food-logging.md), [meal planning](docs/meal-planning.md), [AI setup](docs/ai-features.md), [workouts](docs/workouts-and-fueling.md), [integrations](docs/integrations.md), [privacy](docs/your-data.md) and [support](docs/support.md).
+
+The Sphinx site reuses the layout and guides from `75/docs`, adapted for Android. Its workflow builds an HTML artifact and can publish to GitHub Pages after the [one-time Pages setup](docs/ci-builds.md#documentation-site).
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r docs/requirements.txt
+.venv/bin/sphinx-build -W --keep-going -b html docs docs/_build/html
+```
 
 ## Build
 
+Use JDK 21, Android SDK platform `android-37.2`, Build Tools `37.0.0`, and the committed Gradle wrapper. Set `ANDROID_HOME` or an ignored `local.properties` with `sdk.dir`.
+
+```bash
+./gradlew :domain:test :app:testDebugUnitTest
+./gradlew :app:assembleDebug
+./gradlew --no-configuration-cache :app:assembleRelease -Psteady.requireReleaseSigning=true
+./gradlew --no-configuration-cache :app:bundleRelease -Psteady.requireReleaseSigning=true
 ```
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21          # brew install openjdk@21
-export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools   # brew install --cask android-commandlinetools
-./gradlew :domain:test :app:testDebugUnitTest            # 198 + 2 JVM tests
-./gradlew :app:assembleDebug                             # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:assembleRelease                           # signed if keystore.properties exists
-./gradlew :app:bundleRelease                             # AAB for Play (owner setup required to upload)
-```
+
+APKs are written under `app/build/outputs/apk/`. Release signing uses environment variables in CI and `keystore.properties` locally. For local updates over a CI build, pass a higher `-Psteady.versionCode=…`; see [versioning](docs/ci-builds.md#versions-and-local-builds). Google Play setup is separate; see [Owner setup](docs/OWNER_SETUP.md).
 
 ## Layout
 
-- `domain/` — pure Kotlin/JVM. Every engine ported from `Shared/` and `Services/` with an injected `TimeContext`
-  (clock, zone, week start) and Swift-compatible rounding. All source unit tests that don't need UI or AI are
-  ported here.
-- `app/` — Android: Room (one table per source model), single transactional mutation path
-  (`SteadyRepository.mutate`), Compose UI, Health Connect, CameraX/ML Kit, Glance widgets, reminders, backup.
-- `docs/` — parity matrix, data model map, decisions, build status, owner setup, resume checkpoint, iOS plans.
-- `backend/` — reserved for the Friends Firebase backend (not yet implemented — see docs/RESUME.md).
+- `domain/` — pure Kotlin engines, models and tests; explicit clock, time zone and Swift-compatible rounding.
+- `app/` — Compose UI, Room persistence, Android integrations and backups. `SteadyRepository.mutate` is the transactional mutation path.
+- `docs/` — Android user guides and theme, alongside the existing uppercase engineering records.
+- `.github/workflows/` — signed APK builds and documentation checks/optional Pages deployment.
+- `backend/` — reserved for future Friends service work.
+
+The iPhone source remains the separate `75` project (port baseline `53eab913d5756b650a652f2274e07daa2c8685b3`). See [data model mapping](docs/DATA_MODEL_MAP.md), [decisions](docs/DECISIONS.md), [iPhone import gaps](docs/IOS_EXPORT_GAPS.md), and [resume notes](docs/RESUME.md).

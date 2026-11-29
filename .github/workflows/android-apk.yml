@@ -1,0 +1,81 @@
+name: Signed Android APK
+
+# Every pushed branch/tag tip gets a build, including documentation-only changes.
+# Local commits run here once pushed. PR code never receives release credentials.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - name: Install the project's Android SDK
+        run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        run: ./gradlew --no-daemon --no-configuration-cache :domain:test :app:testDebugUnitTest
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_SIGNING_STORE_FILE: ${{ runner.temp }}/steady-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing repository secret: $name. See docs/ci-builds.md."
+              exit 1
+            fi
+          done
+          umask 077
+          trap 'rm -f "$ANDROID_SIGNING_STORE_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_SIGNING_STORE_FILE"
+          ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease \
+            -Psteady.requireReleaseSigning=true \
+            -Psteady.versionCode="$((1000 + GITHUB_RUN_NUMBER))" \
+            -Psteady.versionName="1.0.0-ci.${GITHUB_RUN_NUMBER}"
+      - name: Verify and package
+        id: package
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+          name="Steady-Android-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}"
+          mkdir -p dist
+          cp "$apk" "dist/$name.apk"
+          (cd dist && sha256sum "$name.apk" > "$name.apk.sha256")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Upload signed APK and checksum
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+      - name: Download instructions
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            echo '## Steady for Android'
+            echo "[Download the signed APK + SHA-256 checksum]($ARTIFACT_URL)"
+            echo ''
+            echo "Commit: $GITHUB_SHA · versionCode: $((1000 + GITHUB_RUN_NUMBER))"
+            echo ''
+            echo 'Unzip the artifact, then open the APK on Android 9 or newer. Install over the existing app to keep your data.'
+          } >> "$GITHUB_STEP_SUMMARY"

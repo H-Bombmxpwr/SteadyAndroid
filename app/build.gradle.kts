@@ -7,11 +7,24 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Optional release signing: values come from keystore.properties (never committed).
+// CI supplies secrets through the environment; local builds keep using the ignored properties file.
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+
+fun signingValue(environment: String, property: String): String? =
+    providers.environmentVariable(environment).orNull?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(property)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("ANDROID_SIGNING_STORE_FILE", "storeFile")
+val requireReleaseSigning = providers.gradleProperty("steady.requireReleaseSigning").orNull == "true"
+check(!requireReleaseSigning || releaseStoreFile != null) { "Release signing is required. Configure the Android signing secrets (docs/ci-builds.md)." }
+val releaseVersionCode = providers.gradleProperty("steady.versionCode").orNull?.let {
+    requireNotNull(it.toIntOrNull()?.takeIf { code -> code in 1..2_100_000_000 }) {
+        "steady.versionCode must be an integer between 1 and 2100000000"
+    }
+} ?: 1
 
 android {
     namespace = "com.hunter.steady"
@@ -23,8 +36,8 @@ android {
         applicationId = "com.hunter.steady.android"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = releaseVersionCode
+        versionName = providers.gradleProperty("steady.versionName").orElse("1.0.0").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Optional owner-funded AI proxy (spec §7.2). Empty = BYOK only. Never a raw API key.
         resValue("string", "package_name", "com.hunter.steady.android")
@@ -32,12 +45,12 @@ android {
     }
 
     signingConfigs {
-        if (keystoreProps.getProperty("storeFile") != null) {
+        if (releaseStoreFile != null) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = requireNotNull(signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword")) { "Missing release store password" }
+                keyAlias = requireNotNull(signingValue("ANDROID_KEY_ALIAS", "keyAlias")) { "Missing release key alias" }
+                keyPassword = requireNotNull(signingValue("ANDROID_KEY_PASSWORD", "keyPassword")) { "Missing release key password" }
             }
         }
     }

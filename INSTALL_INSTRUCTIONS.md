@@ -1,22 +1,22 @@
 # Installing Steady on your Android phone
 
-Steady is a private nutrition, workout and health tracker. Everything you log stays on your phone — no account needed.
+Steady is a private nutrition, workout and health tracker. Your journal lives on your phone — no account needed. Optional network features are described in the [privacy guide](docs/your-data.md).
 
-**You need:** an Android phone running Android 9 or newer, and the file `Steady-1.0.0.apk`.
+**You need:** an Android phone running Android 9 or newer, and a signed Steady `.apk` file.
 
 ## 1. Get the file onto your phone
 
-Save `Steady-1.0.0.apk` from wherever you received it (email, Messages, Google Drive, etc.) to your phone.
+Download an artifact from a successful [Signed Android APK run](https://github.com/H-Bombmxpwr/SteadyAndroid/actions/workflows/android-apk.yml), unzip it, and save the `.apk` to your phone. GitHub requires sign-in to download artifacts. You can also receive the extracted APK directly from the owner via email, Messages or Drive.
 
 ## 2. Install it
 
-1. Open the `Steady-1.0.0.apk` file (tap it in your notifications, your Downloads folder, or the **Files** app).
+1. Open the Steady `.apk` file (tap it in your notifications, your Downloads folder, or the **Files** app).
 2. If you see **"For your security, your phone is not allowed to install unknown apps from this source"**:
    - Tap **Settings** in that message.
    - Turn on **Allow from this source**.
    - Press back.
 3. Tap **Install**.
-4. If **Google Play Protect** shows a warning about an unrecognized app, tap **More details → Install anyway**. This appears because the app isn't from the Play Store. That's expected.
+4. Review any **Google Play Protect** message and confirm that the APK came from the owner or this repository’s successful build before continuing.
 5. Tap **Open**, or find **Steady** in your app drawer.
 
 Once it's installed, you can turn "Allow from this source" back off if you like.
@@ -31,9 +31,9 @@ Setup asks a few questions so it can work out your targets:
 4. **AI Assist (optional, but recommended):** see the next section.
 5. **Privacy:** you can set an optional backup PIN for the locked areas (progress photos, cycle log).
 
-## 4. Turning on AI food logging (free, about 2 minutes)
+## 4. Turning on AI food logging
 
-AI lets you describe a meal in words, photograph your plate, or paste a recipe link, and get the calories and nutrition automatically. It uses your own free Google key:
+AI lets you describe a meal in words, photograph your plate, or paste a recipe link, and get the calories and nutrition automatically. It uses your own Google Gemini key:
 
 1. On the **AI Assist** screen, tap **Open Google AI Studio**.
 2. Sign in with any Google account.
@@ -43,7 +43,7 @@ AI lets you describe a meal in words, photograph your plate, or paste a recipe l
 
 When you see **"Key saved and working"**, you're done. If you skip this step, a card on the dashboard will offer it again, and it's also in **Settings → AI & estimates**.
 
-Your key is stored encrypted on your phone only. Everything else in Steady (food search, barcode scanning, manual entries, workouts, stats) works without it.
+Your key is stored encrypted on your phone only. Manual entries, workouts and stats work offline without it. Food search and barcode lookup also work without a Gemini key, but need an internet connection.
 
 ## 5. Getting around
 
@@ -63,12 +63,12 @@ Settings is the gear icon at the top of the Dashboard.
 
 - **Your data stays on your phone.** It isn't uploaded or synced anywhere, and it isn't included in Google's automatic phone backup.
 - **Make your own backups:** go to **Settings → Backup, import & erase → Export backup**, and keep the file somewhere safe (setting a password is recommended). **Uninstalling the app deletes everything** unless you've exported a backup.
-- **Updates:** if you're sent a newer `Steady-x.x.x.apk`, just open it and tap **Update**. Your data is kept.
+- **Updates:** open a newer signed APK and tap **Update**. It must use the same signing key and a compatible version code to preserve your existing installation.
 - **Not available yet:** the Friends feature.
-- **Health Connect** (to bring in weight, steps, sleep and workouts from other apps or a watch) is optional: **Settings → Health Connect**.
+- **Health Connect** (to import weight and workouts from compatible apps, with partial steps/sleep support) is optional: **Settings → Health Connect**.
 
 ## Troubleshooting
 
-- **"App not installed":** make sure the download finished, and that you're on Android 9 or newer. If an older Steady from someone else is already installed, uninstall it first.
+- **"App not installed":** make sure the download finished, and that you're on Android 9 or newer. A differently signed copy or older version code cannot update the installed app. Export a backup before considering an uninstall.
 - **Can't find the file:** open the **Files** app and check **Downloads**.
 - **The AI key test fails:** copy the whole key again, with no extra spaces, and check that you're connected to the internet.

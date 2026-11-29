@@ -14,3 +14,6 @@ backend/functions/node_modules/
 backend/functions/lib/
 keystore/
 dist/
+.venv/
+docs/_build/
+__pycache__/

@@ -6,9 +6,12 @@ gitignored. Copy them somewhere safe (password manager / encrypted drive). Every
 be signed with this key. For Google Play, enroll in Play App Signing and use this as the upload key (or create a
 separate upload key).
 
+## GitHub Actions signing and docs
+
+See [Builds & downloads](ci-builds.md) for the four repository signing secrets, per-push APK downloads, CI version codes, and optional GitHub Pages setup. Use the existing local key; do not generate a replacement for CI.
+
 ## Sharing with a friend
-Send `dist/Steady-1.0.0.apk`. They enable "Install unknown apps" for the app they open it from. To update: bump
-`versionCode` in `app/build.gradle.kts`, `./gradlew :app:assembleRelease`, send the new APK (same key).
+Send `dist/Steady-1.0.0.apk`. They enable "Install unknown apps" for the app they open it from. To update: use a successful signed CI build, or build locally with `-Psteady.versionCode=…` higher than the installed code and `-Psteady.requireReleaseSigning=true`, then send the new APK (same key).
 
 ## AI (optional)
 Each user can paste their own free key (aistudio.google.com → Get API key) in Settings → AI & estimates.
