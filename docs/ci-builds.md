@@ -1,10 +1,9 @@
-# should be done already
-
-
 ---
 title: Builds & downloads
 summary: Signed APKs for every push, one-time signing secrets, versioning and the documentation site.
 ---
+
+<!-- should be done already -->
 
 # Builds & downloads
 
