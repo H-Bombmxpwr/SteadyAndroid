@@ -54,12 +54,26 @@ fun DayDetailScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                             Text(m?.label ?: "Other", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             Dim("${day.calories(m)} cal")
                             var menu by remember { mutableStateOf(false) }
+                            var naming by remember { mutableStateOf(false) }
+                            if (naming) {
+                                val dup = SavedMeals.duplicateOf(g, foods)
+                                if (dup != null) AlertDialog(onDismissRequest = { naming = false }, title = { Text("Already saved") },
+                                    text = { Text("These foods are already saved as \"${dup.name}\". Log it from Add food → Saved meals.") },
+                                    confirmButton = { TextButton(onClick = { naming = false }) { Text("OK") } })
+                                else NameDialog(title = "Save as meal", initial = SavedMeals.uniqueName(g, m?.label ?: "Meal"), confirm = "Save",
+                                    detail = foods.joinToString(", ") { it.name }, onDismiss = { naming = false }) { name ->
+                                    naming = false
+                                    vm.mutate { graph ->
+                                        if (SavedMeals.duplicateOf(graph, foods) != null) return@mutate
+                                        val sm = SavedMeal(name = name, createdAt = vm.tc.now(), defaultMeal = m); sm.ensureUID()
+                                        foods.forEachIndexed { i, f -> sm.items.add(SavedMealItem.of(f, i)) }; graph.savedMeals.add(sm)
+                                    }
+                                    vm.messages.post("Saved \"$name\" to Saved meals")
+                                }
+                            }
                             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Meal options") }
                                 DropdownMenu(menu, { menu = false }) {
-                                    DropdownMenuItem({ Text("Save as meal") }, onClick = { menu = false
-                                        vm.mutate { graph -> val sm = SavedMeal(name = "${m?.label ?: "Meal"} ${date}", createdAt = vm.tc.now(), defaultMeal = m)
-                                            foods.forEachIndexed { i, f -> sm.items.add(SavedMealItem.of(f, i)) }; graph.savedMeals.add(sm) }
-                                        vm.messages.post("Saved to Saved meals") })
+                                    DropdownMenuItem({ Text("Save as meal") }, onClick = { menu = false; naming = true })
                                     listOf(-60, -30, 30, 60).forEach { delta -> DropdownMenuItem({ Text("Move meal ${if (delta > 0) "+" else ""}$delta min") }, onClick = { menu = false
                                         val start = foods.first().minutesOfDay(vm.tc.zone) + delta
                                         vm.mutatePlan { p, _ -> p.ensureDay(date).setMealTime(m, start.coerceIn(0, 1439), vm.tc) } }) }

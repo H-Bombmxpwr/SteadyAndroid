@@ -41,8 +41,8 @@ fun BackTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.
         actions = actions, colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalSteady.current.background))
 }
 
-private enum class FoodPath(val label: String) { SEARCH("Search"), SCAN("Scan"), DESCRIBE("Describe"), PHOTO("Photo"), RECIPE("Recipe link"),
-    SAVED("Saved & recent"), CUSTOM("Custom"), QUICK("Quick add") }
+private enum class FoodPath(val label: String) { SEARCH("Recent & search"), SCAN("Scan"), DESCRIBE("Describe"), PHOTO("Photo"), RECIPE("Recipe link"),
+    SAVED("Saved meals"), CUSTOM("Custom food"), QUICK("Quick add") }
 
 @Composable
 fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal: Meal?, close: () -> Unit) {
@@ -77,13 +77,18 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
             Spacer(Modifier.height(8.dp))
             val onItems: (List<MealItem>, String?, Boolean?) -> Unit = { items, note, grounded -> review = items; reviewNote = note; reviewGrounded = grounded }
             when (path) {
-                FoodPath.SEARCH -> SearchPath(vm) { item, grams -> log(listOf(item.toLog(grams, meal, "off", vm.tc.now()))) }
+                FoodPath.SEARCH -> SearchPath(vm, g, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams ->
+                    log(listOf(item.toLog(grams, meal, "off", vm.tc.now()))) }
                 FoodPath.SCAN -> BarcodePath(vm) { item, grams -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now()))) }
                 FoodPath.DESCRIBE -> DescribePath(vm, onItems)
                 FoodPath.PHOTO -> PhotoPath(vm, onItems)
                 FoodPath.RECIPE -> RecipePath(vm, g, onItems)
                 FoodPath.SAVED -> SavedPath(vm, g, meal) { foods -> log(foods) }
-                FoodPath.CUSTOM -> CustomPath(vm) { log(listOf(it)) }
+                FoodPath.CUSTOM -> CustomPath(vm, g) { food, saveAs ->
+                    // Auto-save the custom food (by name, no duplicates) and log it in one mutation.
+                    vm.mutate { graph -> saveAs(graph); graph.plan?.ensureDay(date)?.appendFoods(listOf(food), meal, null, vm.tc) }
+                    vm.messages.post("Logged ${food.name} · saved to My foods"); close()
+                }
                 FoodPath.QUICK -> QuickAddPath { cal, protein ->
                     vm.mutatePlan { p, _ -> val d = p.ensureDay(date); d.caloriesEaten += cal; d.proteinGrams += protein }; close()
                 }
@@ -134,14 +139,15 @@ private fun ReviewItems(items: List<MealItem>, note: String?, grounded: Boolean?
 }
 
 @Composable
-private fun SearchPath(vm: AppViewModel, onLog: (FoodItem, Double) -> Unit) {
+private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double) -> Unit) {
+    val plan = g.plan!!
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<FoodItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<FoodItem?>(null) }
     LaunchedEffect(query) {
-        if (query.trim().length < 2) { results = emptyList(); error = null; return@LaunchedEffect }
+        if (query.trim().length < 2) { results = emptyList(); error = null; loading = false; return@LaunchedEffect }
         kotlinx.coroutines.delay(450) // debounce; a newer keystroke cancels this effect
         loading = true; error = null
         try { results = OpenFoodFacts.search(query.trim()) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = e.message }
@@ -149,11 +155,50 @@ private fun SearchPath(vm: AppViewModel, onLog: (FoodItem, Double) -> Unit) {
     }
     val p = picked
     if (p != null) { PortionPicker(p, onCancel = { picked = null }) { grams -> onLog(p, grams) }; return }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search foods") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true)
+
+    // Your own foods first: custom foods, favorites, and the last 30 days of logs (newest first, one per name).
+    val myFoods = MyFoods.all(g)
+    val recents = plan.days.sortedByDescending { it.date }.take(30)
+        .flatMap { d -> d.foods.sortedByDescending { it.occurredAt } }.distinctBy { it.name.trim().lowercase() }
+    val favorites = recents.filter { it.favorite }
+    val q = query.trim()
+    fun matches(name: String) = q.isEmpty() || q.split(" ").filter { it.isNotBlank() }.all { name.contains(it, ignoreCase = true) }
+    val myMatches = myFoods.filter { matches(it.name) }
+    val customNames = myFoods.map { it.name.lowercase() }.toSet()
+    val favMatches = favorites.filter { matches(it.name) && it.name.lowercase() !in customNames }
+    val recentMatches = recents.filter { matches(it.name) && !it.favorite && it.name.lowercase() !in customNames }.take(if (q.isEmpty()) 40 else 10)
+
+    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search your foods and Open Food Facts") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+        singleLine = true, trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search") } })
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { val q = query; query = ""; query = q }) { Text("Retry") } }
-    Dim("Data © Open Food Facts contributors, ODbL.")
-    LazyColumn { items(results) { item -> FoodRow(item) { picked = item } } }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { val qq = query; query = ""; query = qq }) { Text("Retry") } }
+    LazyColumn {
+        if (myMatches.isNotEmpty()) {
+            item { SectionHeader("My foods", Icons.Default.Kitchen) }
+            items(myMatches, key = { "my-" + it.id }) { m ->
+                val fi = remember(m.id, m.revision) { MyFoods.toFoodItem(m) }
+                if (fi != null) Row(Modifier.fillMaxWidth().clickable { picked = fi }.padding(vertical = 10.dp)) {
+                    Column { Text(m.name); Dim("${m.items.first().calories} cal · ${m.items.first().proteinGrams} g protein per ${m.notes ?: "serving"}") }
+                }
+            }
+        }
+        if (favMatches.isNotEmpty()) {
+            item { SectionHeader("Favorites", Icons.Default.Star) }
+            items(favMatches, key = { "fav-" + it.id }) { f -> RecentRow(f, onPick = { picked = FoodItem.from(f) }, onRelog = { onRelog(f) }) }
+        }
+        if (recentMatches.isNotEmpty()) {
+            item { SectionHeader("Recent", Icons.Default.History) }
+            items(recentMatches, key = { "rec-" + it.id }) { f -> RecentRow(f, onPick = { picked = FoodItem.from(f) }, onRelog = { onRelog(f) }) }
+        }
+        if (q.isEmpty() && myMatches.isEmpty() && favMatches.isEmpty() && recentMatches.isEmpty()) item {
+            EmptyState("Nothing logged yet", "Search above, scan a barcode, or add a custom food — what you log shows up here for one-tap re-logging.")
+        }
+        if (results.isNotEmpty()) {
+            item { SectionHeader("Open Food Facts", Icons.Default.Public) }
+            items(results) { item -> FoodRow(item) { picked = item } }
+        }
+        if (q.length >= 2) item { Dim("Data © Open Food Facts contributors, ODbL.") }
+    }
 }
 
 @Composable
@@ -163,28 +208,66 @@ private fun FoodRow(item: FoodItem, onClick: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(item.name, maxLines = 2)
-            Dim("${item.kcal100.roundToIntSwift()} cal · ${if (item.proteinUnknown) "protein not listed" else "${fmt(item.protein100)} g protein"} per 100 g" + (item.portionDescription?.let { " · serving $it" } ?: ""))
+            val pg = item.portionGrams
+            val line = if (pg != null) "${item.calories(pg)} cal · ${if (item.proteinUnknown) "protein not listed" else "${item.protein(pg)} g protein"} per ${item.portionDescription ?: "${fmt(pg, 0)} g serving"}"
+                else "${item.kcal100.roundToIntSwift()} cal · ${if (item.proteinUnknown) "protein not listed" else "${fmt(item.protein100)} g protein"} per 100 g" + (item.portionDescription?.let { " · serving $it" } ?: "")
+            Dim(line)
         }
     }
 }
 
+/** ¼ ⅓ ½ ⅔ ¾ for the common fractions; plain numbers otherwise. */
+fun fmtAmount(v: Double): String {
+    val whole = kotlin.math.floor(v + 1e-9).toLong()
+    val frac = v - whole
+    val glyph = listOf(0.25 to "¼", 1.0 / 3 to "⅓", 0.5 to "½", 2.0 / 3 to "⅔", 0.75 to "¾").firstOrNull { kotlin.math.abs(it.first - frac) < 0.01 }?.second
+    return when {
+        frac < 0.01 -> whole.toString()
+        glyph != null -> (if (whole > 0) "$whole" else "") + glyph
+        else -> fmt(v, 2)
+    }
+}
+
+/**
+ * Portion picker with units. Opens in ONE SERVING when the food has one ("1 tortilla (45 g)"), otherwise in the unit
+ * you used last time for this food (meat in oz, rice in cups…). Switching units converts the amount. Always logs grams.
+ */
 @Composable
 fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (Double) -> Unit) {
-    var grams by remember { mutableStateOf<Double?>(item.portionGrams ?: 100.0) }
+    val ctx = LocalContext.current
+    val memory = remember { UnitMemory(ctx) }
+    val serving = remember(item) { item.serving }
+    val units = remember(item) { Portions.units(serving, item.servingOnly) }
+    var unit by remember(item) { mutableStateOf(Portions.defaultUnit(item.name, units, memory.get(item.name))) }
+    var amount by remember(item) { mutableStateOf<Double?>(Portions.defaultAmount(unit)) }
     SteadyCard {
         Text(item.name, fontWeight = FontWeight.Bold)
-        NumberField("Portion", grams, { grams = it }, suffix = "g")
-        ChoiceChips(listOf(30.0, 50.0, 100.0, 150.0, 200.0, 250.0), grams, { "${fmt(it)} g" }) { grams = it }
-        val g = grams ?: 0.0
-        Text("${item.calories(g)} cal · ${item.protein(g)} g protein", fontWeight = FontWeight.SemiBold)
+        val sg = serving?.grams
+        if (sg != null && !item.servingOnly) Dim("1 serving = ${item.portionDescription ?: "${fmt(sg, 0)} g"}")
+        if (units.size > 1) ChoiceChips(units, unit, { Portions.unitLabel(it, serving) }) { u ->
+            if (u != unit) { amount = Portions.convert(amount ?: 0.0, unit, u, serving); unit = u }
+        }
+        val label = Portions.unitLabel(unit, serving)
+        NumberField("Amount", amount, { amount = it }, suffix = label)
+        ChoiceChips(Portions.quickAmounts(unit), amount, { fmtAmount(it) }) { amount = it }
+        val g = Portions.grams(amount ?: 0.0, unit, serving) ?: 0.0
+        Text("${item.calories(g)} cal · ${item.protein(g)} g protein" + if (!item.servingOnly && unit != PortionUnit.GRAM && g > 0) " · ${fmt(g, 0)} g" else "", fontWeight = FontWeight.SemiBold)
         val f = item.facts(g)
         Dim("${fmt(f.carbsGrams, 0)} g carbs · ${fmt(f.fatGrams, 0)} g fat · ${fmt(f.sodiumMg, 0)} mg sodium")
         if (item.proteinUnknown) Dim("This product doesn't list protein — it's logged as unknown, not zero.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onCancel, Modifier.weight(1f)) { Text("Back") }
-            Button(onClick = { onLog(g) }, Modifier.weight(1f), enabled = g > 0) { Text("Log") }
+            Button(onClick = { memory.set(item.name, unit); onLog(g) }, Modifier.weight(1f), enabled = g > 0) { Text("Log") }
         }
     }
+}
+
+/** Remembers the unit you last logged each food in (device-local convenience, not journal data). */
+class UnitMemory(context: android.content.Context) {
+    private val prefs = context.getSharedPreferences("steady_portion_units", android.content.Context.MODE_PRIVATE)
+    private fun key(name: String) = name.trim().lowercase()
+    fun get(name: String) = PortionUnit.from(prefs.getString(key(name), null))
+    fun set(name: String, unit: PortionUnit) { prefs.edit().putString(key(name), unit.raw).apply() }
 }
 
 @Composable
@@ -209,7 +292,8 @@ private fun DescribePath(vm: AppViewModel, onItems: (List<MealItem>, String?, Bo
     Dim("Tip: use your keyboard's microphone to dictate. Only this text is sent to Google Gemini.")
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(onClick = { busy = true; error = null; scope.launch {
-        try { val r = gemini.mealBreakdown(text.trim()); onItems(r.items, r.assumed, r.grounded) } catch (e: AIError) { error = e.message }
+        try { val r = gemini.mealBreakdown(text.trim()); onItems(r.items, r.assumed, r.grounded) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = Gemini.userMessage(e) }
         busy = false } }, enabled = text.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Estimating…" else "Estimate") }
 }
 
@@ -222,20 +306,23 @@ private fun PhotoPath(vm: AppViewModel, onItems: (List<MealItem>, String?, Boole
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // Food photos for estimation are a separate, transient path from private progress photos (spec §9.1).
+    // Decoded downscaled: a full-resolution photo can be 200 MB as a bitmap and crash the screen.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { bitmap = runCatching { ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, it)) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE } }.getOrNull() }
+        uri?.let { bitmap = decodeScaledBitmap(ctx, it) ?: run { error = "Couldn't open that photo."; null } }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { b -> if (b != null) bitmap = b }
+    // Requests camera permission first — launching the camera without it threw SecurityException (the crash).
+    val takePhoto = rememberCameraCapture(onError = { error = it }) { f -> bitmap = decodeScaledBitmap(f); f.delete(); if (bitmap == null) error = "Couldn't read that photo." }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { camera.launch(null) }, Modifier.weight(1f)) { Icon(Icons.Default.PhotoCamera, null); Text(" Camera") }
+        Button(onClick = takePhoto, Modifier.weight(1f)) { Icon(Icons.Default.PhotoCamera, null); Text(" Camera") }
         OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f)) { Icon(Icons.Default.Image, null); Text(" Choose") }
     }
-    bitmap?.let { androidx.compose.foundation.Image(it.asImageBitmap(), "Selected food photo", Modifier.fillMaxWidth().height(200.dp)) }
+    bitmap?.let { androidx.compose.foundation.Image(it.asImageBitmap(), "Selected food photo", Modifier.fillMaxWidth().height(200.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
     OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("Anything the photo can't show (optional)") })
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(onClick = { val b = bitmap ?: return@Button; busy = true; error = null; scope.launch {
         try { val r = gemini.mealBreakdown(b, notes); onItems(r.items, r.assumed, r.grounded) }
-        catch (e: AIError) { error = if (e is AIError.BadResponse) "Steady couldn't find food in that photo. Try another angle, or describe it instead." else e.message }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { error = if (e is AIError.BadResponse) "Steady couldn't find food in that photo. Try another angle, or describe it instead." else Gemini.userMessage(e) }
         busy = false } }, enabled = bitmap != null && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Reading the plate…" else "Estimate") }
 }
 
@@ -260,6 +347,7 @@ private fun RecipePath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
                 OutlinedButton(onClick = {
                     // Save the whole recipe to the library (batch total stored once; per-serving derived).
                     vm.mutate { graph ->
+                        if (graph.savedMeals.any { it.inLibrary && it.sourceURL == url.trim() }) return@mutate // already saved
                         val m = SavedMeal(name = r.name, createdAt = vm.tc.now(), servings = r.servings, sourceURL = url.trim(), origin = RecipeOrigin.IMPORTED)
                         m.ensureUID(); r.items.forEachIndexed { i, it -> m.items.add(SavedMealItem(name = it.name, orderIndex = i, calories = it.calories, proteinGrams = it.protein, grams = it.grams, source = "ai", density = it.density, facts = it.facts)) }
                         graph.savedMeals.add(m)
@@ -274,71 +362,153 @@ private fun RecipePath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
     Dim("The link is sent to Google Gemini, which reads the page. The recipe's yield is used to scale to what you ate.")
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(onClick = { busy = true; error = null; scope.launch {
-        try { val b = gemini.recipeBreakdown(url); result = b; servings = 1.0 } catch (e: AIError) { error = e.message }
+        try { val b = gemini.recipeBreakdown(url); result = b; servings = 1.0 }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = Gemini.userMessage(e) }
         busy = false } }, enabled = Gemini.validLink(url) != null && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Reading the recipe…" else "Import") }
 }
 
 @Composable
 private fun SavedPath(vm: AppViewModel, g: SteadyGraph, meal: Meal?, onLog: (List<FoodLog>) -> Unit) {
-    val plan = g.plan!!
     val now = vm.tc.now()
-    val recents = plan.days.sortedByDescending { it.date }.take(30).flatMap { it.foods }.distinctBy { it.name.lowercase() }
-    val favorites = recents.filter { it.favorite }
-    var servingsFor by remember { mutableStateOf<SavedMeal?>(null) }
-    val sm = servingsFor
-    if (sm != null) {
-        var servings by remember(sm) { mutableDoubleStateOf(1.0) }
-        SteadyCard {
-            Text(sm.name, fontWeight = FontWeight.Bold); Dim(sm.servingSummary)
-            Stepper("Servings", fmt(servings, 2), { if (servings > 0.25) servings -= 0.25 }, { servings += 0.25 })
-            Dim("${fmt(sm.percent(servings), 0)}% of the batch · ${(sm.caloriesPerServing * servings).roundToIntSwift()} cal")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { servingsFor = null }, Modifier.weight(1f)) { Text("Back") }
-                Button(onClick = { onLog(sm.makeLogs(servings, meal, now)) }, Modifier.weight(1f)) { Text("Log") }
+    var portionFor by remember { mutableStateOf<SavedMeal?>(null) }
+    var renaming by remember { mutableStateOf<SavedMeal?>(null) }
+    var deleting by remember { mutableStateOf<SavedMeal?>(null) }
+    val sm = portionFor
+    if (sm != null) { SavedMealPortion(sm, onBack = { portionFor = null }) { servings -> onLog(sm.makeLogs(servings, meal, now)) }; return }
+    val library = g.savedMeals.filter { it.inLibrary }.sortedBy { it.name.lowercase() }
+    LazyColumn {
+        if (library.isEmpty()) item { EmptyState("No saved meals yet", "On any day, open a meal's ⋮ menu → Save as meal. Then re-log all of it — or half — here.") }
+        items(library, key = { it.id }) { m ->
+            Row(Modifier.fillMaxWidth().clickable { portionFor = m }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(m.name, fontWeight = FontWeight.SemiBold)
+                    Dim(m.servingSummary)
+                    if (m.items.size > 1) Dim(m.orderedItems.joinToString(", ") { it.name }, Modifier.padding(end = 8.dp))
+                }
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Options for ${m.name}") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text("Rename") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; renaming = m })
+                        DropdownMenuItem({ Text("Delete") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; deleting = m })
+                    }
+                }
             }
         }
-        return
     }
-    LazyColumn {
-        if (favorites.isNotEmpty()) { item { SectionHeader("Favorites", Icons.Default.Star) }
-            items(favorites) { f -> RecentRow(f) { onLog(listOf(f.copyLog().also { it.createdAt = now; it.eatenAt = null; it.planningOpID = null; it.favorite = false })) } } }
-        val library = g.savedMeals.filter { it.inLibrary }
-        item { SectionHeader("Saved meals & recipes", Icons.Default.Bookmark) }
-        if (library.isEmpty()) item { Dim("Save a meal from any day's log to re-log it in one tap.") }
-        items(library) { m -> Row(Modifier.fillMaxWidth().clickable { servingsFor = m }.padding(vertical = 10.dp)) { Column { Text(m.name); Dim(m.servingSummary) } } }
-        item { SectionHeader("Recent", Icons.Default.History) }
-        items(recents) { f -> RecentRow(f) { onLog(listOf(f.copyLog().also { it.createdAt = now; it.eatenAt = null; it.planningOpID = null; it.favorite = false })) } }
+    renaming?.let { m ->
+        NameDialog(title = "Rename meal", initial = m.name, confirm = "Save", onDismiss = { renaming = null }) { name ->
+            vm.mutate { gr -> gr.savedMeals.firstOrNull { it.id == m.id }?.let { it.name = name; it.noteEdited() } }; renaming = null
+        }
+    }
+    deleting?.let { m ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete \"${m.name}\"?") },
+            text = { Text("It's removed from Saved meals. Days you already logged it on keep their entries.") },
+            confirmButton = { TextButton(onClick = { vm.mutate { gr -> gr.savedMeals.removeAll { it.id == m.id } }; deleting = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
+    }
+}
+
+/**
+ * How much of a saved meal you ate. For a plain saved meal (1 serving) the choices are fractions of the whole meal —
+ * eat half, log ½. For a batch recipe they're servings of the batch.
+ */
+@Composable
+private fun SavedMealPortion(sm: SavedMeal, onBack: () -> Unit, onLog: (Double) -> Unit) {
+    val batch = sm.servings > 1
+    var amount by remember(sm.id) { mutableStateOf<Double?>(1.0) }
+    SteadyCard {
+        Text(sm.name, fontWeight = FontWeight.Bold); Dim(sm.servingSummary)
+        Text(if (batch) "Servings you ate" else "How much of it did you eat?")
+        val chips = if (batch) listOf(0.5, 1.0, 1.5, 2.0, 3.0) else listOf(0.25, 1.0 / 3, 0.5, 2.0 / 3, 0.75, 1.0, 1.5, 2.0)
+        ChoiceChips(chips, amount, { if (!batch && it == 1.0) "All of it" else fmtAmount(it) }) { amount = it }
+        NumberField(if (batch) "Servings" else "Portion of the meal (1 = all of it)", amount, { amount = it })
+        val a = amount ?: 0.0
+        Text("${(sm.caloriesPerServing * a).roundToIntSwift()} cal · ${(sm.proteinPerServing * a).roundToIntSwift()} g protein", fontWeight = FontWeight.SemiBold)
+        if (batch) Dim("${fmt(sm.percent(a), 0)}% of the batch")
+        if (sm.items.size > 1) Dim("Logs each item at ${fmtAmount(a)}×: " + sm.orderedItems.joinToString(", ") { it.name })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onBack, Modifier.weight(1f)) { Text("Back") }
+            Button(onClick = { onLog(a) }, Modifier.weight(1f), enabled = a > 0) { Text("Log") }
+        }
     }
 }
 
 @Composable
-private fun RecentRow(f: FoodLog, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp)) {
-        Column { Text(f.name); Dim("${f.calories} cal · ${f.proteinGrams} g protein" + (f.grams?.let { " · ${fmt(it, 0)} g" } ?: "")) }
-    }
+fun NameDialog(title: String, initial: String, confirm: String, detail: String? = null, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+        Column {
+            detail?.let { Dim(it); Spacer(Modifier.height(8.dp)) }
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        }
+    }, confirmButton = { TextButton(onClick = { onConfirm(name.trim()) }, enabled = name.isNotBlank()) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable
-private fun CustomPath(vm: AppViewModel, onLog: (FoodLog) -> Unit) {
+private fun RecentRow(f: FoodLog, onPick: () -> Unit, onRelog: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onPick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(f.name); Dim("${f.calories} cal · ${f.proteinGrams} g protein" + (f.grams?.let { " · ${fmt(it, 0)} g" } ?: "")) }
+        IconButton(onClick = onRelog) { Icon(Icons.Default.AddCircleOutline, "Log ${f.name} again, same portion") }
+    }
+}
+
+/**
+ * Custom food: nutrition is per serving ("1 tortilla"), optionally with that serving's weight so it can also be logged
+ * by grams/oz later. Logging auto-saves it to My foods (updating, not duplicating, a food with the same name).
+ */
+@Composable
+private fun CustomPath(vm: AppViewModel, g: SteadyGraph, onLog: (FoodLog, (SteadyGraph) -> Unit) -> Unit) {
     var name by remember { mutableStateOf("") }
+    var servingLabel by remember { mutableStateOf("") }
     var cal by remember { mutableStateOf<Double?>(null) }; var protein by remember { mutableStateOf<Double?>(null) }
     var grams by remember { mutableStateOf<Double?>(null) }; var carbs by remember { mutableStateOf<Double?>(null) }
     var fat by remember { mutableStateOf<Double?>(null) }; var fiber by remember { mutableStateOf<Double?>(null) }
     var sodium by remember { mutableStateOf<Double?>(null) }; var sugar by remember { mutableStateOf<Double?>(null) }
+    var eaten by remember { mutableStateOf<Double?>(1.0) }
+    val mine = MyFoods.all(g)
+    fun load(m: SavedMeal) {
+        val it = m.items.firstOrNull() ?: return
+        name = m.name; servingLabel = m.notes?.removePrefix("1 ")?.takeIf { s -> s != "serving" } ?: ""
+        cal = it.calories.toDouble(); protein = it.proteinGrams.toDouble(); grams = it.grams
+        carbs = it.facts.carbsGrams; fat = it.facts.fatGrams; fiber = it.facts.fiberGrams; sodium = it.facts.sodiumMg; sugar = it.facts.sugarGrams
+        eaten = 1.0
+    }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        val existing = mine.firstOrNull { it.name.equals(name.trim(), true) }
+        if (existing != null) Dim("Updates \"${existing.name}\" in My foods.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(servingLabel, { servingLabel = it }, Modifier.weight(1f), label = { Text("Serving") }, placeholder = { Text("tortilla, scoop, bar…") }, singleLine = true)
+            NumberField("Weighs (optional)", grams, { grams = it }, Modifier.weight(1f), suffix = "g")
+        }
+        Dim("Nutrition below is for ONE serving. Adding its weight lets you log it in grams or ounces later too.")
         NumberField("Calories", cal, { cal = it }, decimals = false); NumberField("Protein", protein, { protein = it }, suffix = "g")
-        NumberField("Portion (optional)", grams, { grams = it }, suffix = "g")
         NumberField("Carbs (optional)", carbs, { carbs = it }, suffix = "g"); NumberField("Fat (optional)", fat, { fat = it }, suffix = "g")
         NumberField("Fiber (optional)", fiber, { fiber = it }, suffix = "g"); NumberField("Sugar (optional)", sugar, { sugar = it }, suffix = "g")
         NumberField("Sodium (optional)", sodium, { sodium = it }, suffix = "mg")
+        NumberField("Servings you ate", eaten, { eaten = it })
+        ChoiceChips(listOf(0.5, 1.0, 1.5, 2.0, 3.0), eaten, { fmtAmount(it) }) { eaten = it }
         val anyMissing = listOf(carbs, fat, fiber, sodium, sugar).any { it == null }
         Button(onClick = {
-            val c = (cal ?: 0.0).roundToIntSwift()
-            onLog(FoodLog(name = name.trim(), calories = c, proteinGrams = (protein ?: 0.0).roundToIntSwift(), grams = grams, source = "custom",
-                density = FoodDensity.of(c, grams)?.raw, createdAt = vm.tc.now(), partialNutrition = anyMissing,
-                facts = NutritionFacts(carbsGrams = carbs ?: 0.0, fatGrams = fat ?: 0.0, fiberGrams = fiber ?: 0.0, sodiumMg = sodium ?: 0.0, sugarGrams = sugar ?: 0.0)))
-        }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && cal != null) { Text("Log") }
+            val perCal = (cal ?: 0.0).roundToIntSwift(); val perProtein = (protein ?: 0.0).roundToIntSwift()
+            val facts = NutritionFacts(carbsGrams = carbs ?: 0.0, fatGrams = fat ?: 0.0, fiberGrams = fiber ?: 0.0, sodiumMg = sodium ?: 0.0, sugarGrams = sugar ?: 0.0)
+            val n = name.trim(); val x = eaten ?: 1.0; val gr = grams?.takeIf { it > 0 }; val label = servingLabel.trim()
+            val food = FoodLog(name = n, calories = (perCal * x).roundToIntSwift(), proteinGrams = (perProtein * x).roundToIntSwift(), grams = gr?.let { it * x },
+                source = "custom", density = FoodDensity.of(perCal, gr)?.raw, createdAt = vm.tc.now(), partialNutrition = anyMissing, facts = facts.scaled(x))
+            onLog(food) { graph -> MyFoods.save(graph, n, label, gr, perCal, perProtein, facts, anyMissing, vm.tc.now()) }
+        }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && cal != null && (eaten ?: 0.0) > 0) { Text("Save & log") }
+        if (mine.isNotEmpty()) {
+            SectionHeader("My foods", Icons.Default.Kitchen)
+            Dim("Tap to edit. They also appear under Recent & search.")
+            mine.forEach { m ->
+                Row(Modifier.fillMaxWidth().clickable { load(m) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(m.name); Dim("${m.items.first().calories} cal per ${m.notes ?: "serving"}") }
+                    IconButton(onClick = { vm.mutate { gr -> gr.savedMeals.removeAll { it.id == m.id } } }) { Icon(Icons.Default.Delete, "Delete ${m.name} from My foods") }
+                }
+            }
+        }
     }
 }
 

@@ -30,6 +30,22 @@ object Http {
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true).build()
     const val USER_AGENT = "Steady-Android/1.0 (personal nutrition tracker)"
+
+    /**
+     * Cancellable request → (status code, body). A blocking `execute()` ignores coroutine cancellation, so deadlines
+     * (`withTimeout`) and leaving a screen never stopped a slow request; this cancels the OkHttp call instead.
+     */
+    suspend fun await(request: okhttp3.Request): Pair<Int, String> = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (cont.isActive) cont.resumeWith(Result.failure(e)) }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val r = runCatching { response.use { it.code to it.body.string() } }
+                if (cont.isActive) cont.resumeWith(r)
+            }
+        })
+    }
 }
 
 /**

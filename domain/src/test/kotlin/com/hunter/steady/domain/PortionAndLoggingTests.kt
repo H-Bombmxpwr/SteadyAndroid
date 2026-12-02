@@ -1,0 +1,103 @@
+package com.hunter.steady.domain
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PortionTests {
+    @Test fun parsesCountedServingWithGrams() {
+        val s = Portions.parseServing("1 tortilla (45 g)")!!
+        assertEquals(45.0, s.grams!!, 1e-9)
+        assertEquals("tortilla", Portions.unitLabel(PortionUnit.SERVING, s))
+        assertNull(s.gramsPerCup)
+    }
+
+    @Test fun servingQuantityWinsOverText() {
+        val s = Portions.parseServing("2 slices", 56.0, "g")!!
+        assertEquals(56.0, s.grams!!, 1e-9)
+        assertEquals("serving", Portions.unitLabel(PortionUnit.SERVING, s)) // 2 slices is not "1 slice"
+    }
+
+    @Test fun volumeServingGivesCupConversion() {
+        val s = Portions.parseServing("1/4 cup (45 g)")!!
+        assertEquals(180.0, s.gramsPerCup!!, 1e-9)
+        assertEquals(PortionUnit.CUP, Portions.defaultUnit("Long grain white rice", Portions.units(s, false), null))
+        assertEquals(90.0, Portions.grams(0.5, PortionUnit.CUP, s)!!, 1e-9)
+    }
+
+    @Test fun defaultsToOneServingNotHundredGrams() {
+        val item = FoodItem("Flour tortilla", kcal100 = 300.0, protein100 = 8.0, fat100 = 7.0, carbs100 = 50.0, portionDescription = "1 tortilla (45 g)", portionGrams = 45.0)
+        val units = Portions.units(item.serving, item.servingOnly)
+        val unit = Portions.defaultUnit(item.name, units, null)
+        assertEquals(PortionUnit.SERVING, unit)
+        assertEquals(45.0, Portions.grams(Portions.defaultAmount(unit), unit, item.serving)!!, 1e-9)
+    }
+
+    @Test fun meatDefaultsToOuncesAndRememberedUnitWins() {
+        val units = Portions.units(null, false)
+        assertEquals(PortionUnit.OUNCE, Portions.defaultUnit("Chicken breast", units, null))
+        assertEquals(PortionUnit.GRAM, Portions.defaultUnit("Chicken breast", units, PortionUnit.GRAM))
+        assertEquals(PortionUnit.GRAM, Portions.defaultUnit("Apple", units, null))
+        assertEquals(4 * Portions.GRAMS_PER_OUNCE, Portions.grams(4.0, PortionUnit.OUNCE, null)!!, 1e-9)
+    }
+
+    @Test fun switchingUnitsConvertsTheAmount() {
+        val s = Portions.Serving("1 tortilla", 45.0)
+        assertEquals(90.0, Portions.convert(2.0, PortionUnit.SERVING, PortionUnit.GRAM, s), 1e-9)
+        assertEquals(1.6, Portions.convert(45.0, PortionUnit.GRAM, PortionUnit.OUNCE, s), 1e-9)
+    }
+
+    @Test fun relogOfServingOnlyEntryKeepsNoGrams() {
+        val log = FoodLog(name = "Mystery bar", calories = 210, proteinGrams = 12, createdAt = T.now)
+        val item = FoodItem.from(log)
+        assertTrue(item.servingOnly)
+        val half = item.toLog(Portions.grams(0.5, PortionUnit.SERVING, item.serving)!!, null, "off", T.now)
+        assertEquals(105, half.calories); assertEquals(6, half.proteinGrams); assertNull(half.grams)
+    }
+}
+
+class MyFoodsTests {
+    @Test fun customFoodSavesOnceAndStaysOutOfTheLibrary() {
+        val g = SteadyGraph(plan = T.plan())
+        MyFoods.save(g, "Tortilla", "tortilla", 45.0, 140, 4, NutritionFacts(carbsGrams = 24.0), false, T.now)
+        MyFoods.save(g, "tortilla ", "tortilla", 45.0, 150, 4, NutritionFacts(carbsGrams = 24.0), false, T.now)
+        assertEquals(1, MyFoods.all(g).size)
+        val m = MyFoods.all(g).single()
+        assertFalse(m.inLibrary)
+        assertEquals("1 tortilla", m.notes)
+        val item = MyFoods.toFoodItem(m)!!
+        assertEquals(150, item.calories(45.0))
+        assertEquals("tortilla", Portions.unitLabel(PortionUnit.SERVING, item.serving))
+    }
+
+    @Test fun duplicateSavedMealIsDetected() {
+        val g = SteadyGraph(plan = T.plan())
+        val foods = listOf(FoodLog(name = "Eggs", calories = 140, proteinGrams = 12, createdAt = T.now), FoodLog(name = "Toast", calories = 90, proteinGrams = 3, createdAt = T.now))
+        assertNull(SavedMeals.duplicateOf(g, foods))
+        g.savedMeals.add(SavedMeal(name = "Breakfast", createdAt = T.now).also { m -> foods.forEachIndexed { i, f -> m.items.add(SavedMealItem.of(f, i)) } })
+        assertNotNull(SavedMeals.duplicateOf(g, foods.reversed()))
+        assertEquals("Breakfast 2", SavedMeals.uniqueName(g, "Breakfast"))
+    }
+}
+
+class WorkoutLoggingTests {
+    private fun preset() = WorkoutPreset(name = "Push Day", createdAt = T.now).apply {
+        exercises.add(PresetExercise(name = "Bench Press", orderIndex = 0, sets = 3, reps = 8, weightLbs = 135.0))
+    }
+
+    @Test fun preloadsTargetsAndDetectsChanges() {
+        val plan = T.plan(); val p = preset(); plan.presets.add(p)
+        val sets = WorkoutLogging.plannedSets(p, plan, null, T.now)
+        assertEquals(3, sets.size); assertTrue(sets.all { it.reps == 8 && it.weightLbs == 135.0 })
+        assertTrue(WorkoutLogging.changes(p, sets).isEmpty())
+        val edited = sets.map { SetLog(it.id, it.exerciseName, it.setIndex, 10, it.weightLbs, it.createdAt) }
+        assertEquals(listOf("Bench Press: 3×8 @ 135 lb → 3×10 @ 135 lb"), WorkoutLogging.changes(p, edited))
+        WorkoutLogging.saveToPreset(p, edited)
+        assertEquals(10, p.exercises.single().reps)
+    }
+
+    @Test fun scheduledSessionNameFindsPreset() {
+        val plan = T.plan(); plan.presets.add(preset())
+        assertEquals("Push Day", WorkoutLogging.presetFor("push day ", plan)?.name)
+        assertNull(WorkoutLogging.presetFor("Long Run", plan))
+    }
+}

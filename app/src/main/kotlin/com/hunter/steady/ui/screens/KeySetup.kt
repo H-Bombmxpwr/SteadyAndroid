@@ -45,7 +45,7 @@ fun KeySetup(vm: AppViewModel, onDone: (() -> Unit)? = null) {
         }
         Button(enabled = key.length > 20 && !busy, onClick = {
             busy = true; status = "Testing…"
-            gemini.setKey(key)
+            if (!gemini.setKey(key)) { busy = false; saved = false; status = "This phone couldn't store the key securely. Restart Steady and try again."; return@Button }
             scope.launch {
                 status = gemini.checkKey(); busy = false
                 saved = status == "Estimates work."

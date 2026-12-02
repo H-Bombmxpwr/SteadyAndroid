@@ -25,21 +25,52 @@ data class FoodItem(
     val name: String, val kcal100: Double, val protein100: Double, val fat100: Double, val carbs100: Double,
     val portionDescription: String? = null, val portionGrams: Double? = null, val proteinUnknown: Boolean = false,
     val micro: FoodMicro? = null, val barcode: String? = null,
+    /** Full per-100 g facts when known (re-logging a past entry or a custom food); wins over [micro]. */
+    val facts100: NutritionFacts? = null,
+    /**
+     * Serving-only foods (a custom food with no weight, a past entry logged without grams): the "100 g" basis
+     * is one serving and the log carries no gram weight.
+     */
+    val servingOnly: Boolean = false,
+    val partialOverride: Boolean? = null,
+    val source: String? = null,
+    /** Volume conversion when known (from "1 cup (45 g)" style servings). */
+    val gramsPerCup: Double? = null,
 ) {
-    val density get() = FoodDensity.of(kcal100)
+    val density get() = if (servingOnly) null else FoodDensity.of(kcal100)
     fun calories(grams: Double) = (kcal100 * grams / 100).roundToIntSwift()
     fun protein(grams: Double) = (protein100 * grams / 100).roundToIntSwift()
     fun facts(grams: Double): NutritionFacts {
+        facts100?.let { return it.scaled(grams / 100) }
         val m = micro ?: FoodMicro()
         return NutritionFacts(carbs100, fat100, m.satFatG, m.transFatG, m.cholesterolMg, m.sodiumMg, m.fiberG, m.sugarG, 0.0,
             m.potassiumMg, m.calciumMg, m.ironMg).scaled(grams / 100)
     }
     /** Partial when OFF lacked micronutrients entirely. */
-    val partial get() = micro == null
+    val partial get() = partialOverride ?: (micro == null && facts100 == null)
+
+    /** What one serving is, for the portion picker. Serving-only foods use the 100-unit basis as one serving. */
+    val serving: Portions.Serving? get() =
+        if (servingOnly) Portions.Serving(portionDescription?.substringBefore('(')?.trim()?.ifEmpty { null } ?: "serving", 100.0)
+        else (portionGrams?.let { Portions.Serving(portionDescription?.substringBefore('(')?.trim()?.ifEmpty { null } ?: "serving", it, gramsPerCup) }
+            ?: Portions.parseServing(portionDescription))?.let { s -> if (s.gramsPerCup == null && gramsPerCup != null) s.copy(gramsPerCup = gramsPerCup) else s }
 
     fun toLog(grams: Double, meal: Meal?, source: String, now: java.time.Instant) = FoodLog(
-        name = name, calories = calories(grams), proteinGrams = protein(grams), grams = grams, source = source,
-        density = density?.raw, meal = meal, createdAt = now, partialNutrition = partial || proteinUnknown, facts = facts(grams))
+        name = name, calories = calories(grams), proteinGrams = protein(grams), grams = if (servingOnly) null else grams, source = this.source ?: source,
+        density = density?.raw ?: if (servingOnly) null else FoodDensity.of(calories(grams), grams)?.raw, meal = meal, createdAt = now,
+        partialNutrition = partial || proteinUnknown, facts = facts(grams))
+
+    companion object {
+        /** Re-log a past entry: its portion becomes "1 serving" (as last logged), still adjustable by weight when it had one. */
+        fun from(log: FoodLog): FoodItem {
+            val g = log.grams?.takeIf { it > 0 }
+            val basis = g ?: 100.0
+            val k = 100.0 / basis
+            return FoodItem(name = log.name, kcal100 = log.calories * k, protein100 = log.proteinGrams * k, fat100 = log.facts.fatGrams * k,
+                carbs100 = log.facts.carbsGrams * k, portionDescription = if (g != null) "serving (as last logged, ${formatSwiftNumber(Math.round(g * 10) / 10.0)} g)" else "serving (as last logged)",
+                portionGrams = g, facts100 = log.facts.scaled(k), servingOnly = g == null, partialOverride = log.partialNutrition, source = log.source)
+        }
+    }
 }
 
 object OpenFoodFactsMapping {

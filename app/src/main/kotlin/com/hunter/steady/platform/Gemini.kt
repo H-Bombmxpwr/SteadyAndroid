@@ -45,7 +45,8 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
     val userKey: String? get() = secrets.get(SecretStore.GEMINI_KEY)?.takeIf { it.isNotBlank() }
     val proxy: String? get() = BuildConfig.AI_PROXY_URL.takeIf { it.isNotBlank() }
     val isConfigured get() = userKey != null || proxy != null
-    fun setKey(key: String?) = secrets.put(SecretStore.GEMINI_KEY, key?.trim())
+    /** False when Android Keystore refused to store it (rare, device-specific) — never a crash. */
+    fun setKey(key: String?): Boolean = runCatching { secrets.put(SecretStore.GEMINI_KEY, key?.trim()) }.isSuccess
 
     private val model get() = if (settings().aiFast) "gemini-flash-lite-latest" else "gemini-flash-latest"
 
@@ -69,8 +70,9 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
         }
         val req = Request.Builder().url(base).post(body.toString().toRequestBody("application/json".toMediaType()))
             .apply { if (key != null) { header("x-goog-api-key", key); header("X-Android-Package", context.packageName); signingSha1?.let { header("X-Android-Cert", it) } } }.build()
-        val (code, text) = try { Http.client.newCall(req).execute().use { it.code to it.body.string() } }
+        val (code, text) = try { Http.await(req) }
             catch (e: UnknownHostException) { throw AIError.Offline } catch (e: SocketTimeoutException) { throw AIError.TimedOut }
+            catch (e: java.io.InterruptedIOException) { throw AIError.TimedOut }
             catch (e: IOException) { throw AIError.Offline }
         if (code != 200) {
             val msg = runCatching { Json.parseToJsonElement(text).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content }.getOrNull()
@@ -82,13 +84,19 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
                 else -> AIError.Server(code, msg)
             }
         }
-        val root = Json.parseToJsonElement(text).jsonObject
-        val cand = (root["candidates"] as? JsonArray)?.firstOrNull()?.jsonObject ?: throw AIError.BadResponse
-        val out = (cand["content"]?.jsonObject?.get("parts") as? JsonArray).orEmpty()
-            .mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }.joinToString("")
+        // Model output is data: any shape surprise becomes BadResponse, never an uncaught exception.
+        val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: throw AIError.BadResponse
+        val cand = (root["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject
+        if (cand == null) {
+            val blocked = ((root["promptFeedback"] as? JsonObject)?.get("blockReason") as? JsonPrimitive)?.contentOrNull
+            throw if (blocked != null) AIError.Server(200, "Gemini declined this request ($blocked)") else AIError.BadResponse
+        }
+        val out = (((cand["content"] as? JsonObject)?.get("parts")) as? JsonArray).orEmpty()
+            .mapNotNull { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull }.joinToString("")
+        if (out.isBlank()) throw AIError.BadResponse
         // "Looked up" only with real evidence: grounding chunks actually returned (spec §7.2).
-        val chunks = cand["groundingMetadata"]?.jsonObject?.get("groundingChunks") as? JsonArray
-        val sources = chunks.orEmpty().mapNotNull { it.jsonObject["web"]?.jsonObject?.get("uri")?.jsonPrimitive?.contentOrNull }
+        val chunks = (cand["groundingMetadata"] as? JsonObject)?.get("groundingChunks") as? JsonArray
+        val sources = chunks.orEmpty().mapNotNull { (((it as? JsonObject)?.get("web") as? JsonObject)?.get("uri") as? JsonPrimitive)?.contentOrNull }
         Raw(out, sources.isNotEmpty(), sources)
     }
 
@@ -158,7 +166,8 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
     suspend fun json(prompt: String, grounded: Boolean = false): JsonObject =
         extractJSON(generate(buildJsonArray { addJsonObject { put("text", prompt) } }, grounded).text)
 
-    suspend fun checkKey(): String = try { json("Reply with only JSON: {\"ok\": true}"); "Estimates work." } catch (e: AIError) { e.message ?: "Failed" }
+    suspend fun checkKey(): String = try { json("Reply with only JSON: {\"ok\": true}"); "Estimates work." }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { userMessage(e) }
 
     /** Signing-cert SHA-1, so the key can be restricted to this app in Google Cloud (Android app restriction). */
     private val signingSha1: String? by lazy { runCatching {
@@ -168,6 +177,13 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
     }.getOrNull() }
 
     companion object {
+        /** A sentence for any failure from an AI call, so a surprise exception shows as text instead of crashing the screen. */
+        fun userMessage(e: Throwable): String = when (e) {
+            is AIError -> e.message ?: "Something went wrong with the estimate."
+            is IOException -> AIError.Offline.message!!
+            else -> "Something went wrong with the estimate (${e.javaClass.simpleName}). Try again, or log it by hand."
+        }
+
         /** Fenced or prose-wrapped JSON is tolerated: take the outermost object. */
         fun extractJSON(text: String): JsonObject {
             val start = text.indexOf('{'); val end = text.lastIndexOf('}')

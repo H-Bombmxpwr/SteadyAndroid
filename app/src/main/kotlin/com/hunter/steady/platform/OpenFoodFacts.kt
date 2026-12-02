@@ -2,6 +2,7 @@ package com.hunter.steady.platform
 
 import com.hunter.steady.domain.FoodItem
 import com.hunter.steady.domain.OpenFoodFactsMapping
+import com.hunter.steady.domain.Portions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -13,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** Open Food Facts client (ODbL data — attribution shown in Add Food and About). Port of FoodDatabase.swift. */
 object OpenFoodFacts {
     class OFFError(message: String) : Exception(message)
-    private const val FIELDS = "product_name,brands,nutriments,serving_size"
+    private const val FIELDS = "product_name,brands,nutriments,serving_size,serving_quantity,serving_quantity_unit"
     private val cache = ConcurrentHashMap<String, List<FoodItem>>()
 
     private fun item(p: JsonObject, fallbackName: String?): FoodItem? {
@@ -25,9 +26,14 @@ object OpenFoodFacts {
         val keys = listOf("saturated-fat_100g", "trans-fat_100g", "cholesterol_100g", "sodium_100g", "fiber_100g", "sugars_100g",
             "potassium_100g", "calcium_100g", "iron_100g")
         val micro = OpenFoodFactsMapping.micro(keys.associateWith { d(it) })
+        // Serving weight, so the portion picker defaults to one serving ("1 tortilla (45 g)") instead of 100 g.
+        val servingText = (p["serving_size"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val qty = (p["serving_quantity"] as? JsonPrimitive)?.let { it.doubleOrNull ?: it.contentOrNull?.replace(',', '.')?.toDoubleOrNull() }
+        val serving = Portions.parseServing(servingText, qty, (p["serving_quantity_unit"] as? JsonPrimitive)?.contentOrNull)
         return FoodItem(name = if (fallbackName == null) OpenFoodFactsMapping.displayName(rawName, brands) else rawName, kcal100 = kcal,
             protein100 = d("proteins_100g") ?: 0.0, fat100 = d("fat_100g") ?: 0.0, carbs100 = d("carbohydrates_100g") ?: 0.0,
-            portionDescription = (p["serving_size"] as? JsonPrimitive)?.contentOrNull, proteinUnknown = d("proteins_100g") == null, micro = micro)
+            portionDescription = servingText, portionGrams = serving?.grams, gramsPerCup = serving?.gramsPerCup,
+            proteinUnknown = d("proteins_100g") == null, micro = micro)
     }
 
     suspend fun lookup(barcode: String): FoodItem? = withContext(Dispatchers.IO) {

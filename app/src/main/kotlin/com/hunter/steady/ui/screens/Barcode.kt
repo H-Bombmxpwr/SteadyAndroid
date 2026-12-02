@@ -20,7 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -34,6 +34,7 @@ import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.Dim
 import com.hunter.steady.ui.components.EmptyState
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Port of BarcodeScannerView.swift: reads only codes whose bounding box sits inside the central reticle,
@@ -59,7 +60,7 @@ fun BarcodePath(vm: AppViewModel, onLog: (FoodItem, Double) -> Unit) {
         EmptyState("Camera access needed to scan", "Steady uses the camera only while this screen is open. You can also type the barcode number.", "Allow camera" to { ask.launch(Manifest.permission.CAMERA) })
     } else {
         Box(Modifier.fillMaxWidth().height(260.dp)) {
-            CameraScanner { if (it != code) code = it }
+            CameraScanner(onCode = { if (it != code) code = it }, onError = { status = it })
             Canvas(Modifier.fillMaxSize()) {
                 val w = size.width * 0.75f; val h = size.height * 0.4f
                 drawRoundRect(Color.White, Offset((size.width - w) / 2, (size.height - h) / 2), Size(w, h), CornerRadius(24f), style = Stroke(6f))
@@ -72,43 +73,71 @@ fun BarcodePath(vm: AppViewModel, onLog: (FoodItem, Double) -> Unit) {
     Dim("Product data © Open Food Facts contributors, ODbL.")
 }
 
+/**
+ * Live scanner. The camera is bound to this composable's lifecycle and unbound in onDispose BEFORE the analysis
+ * executor and ML Kit client are shut down. Previously it stayed bound to the Activity after the scanner left the
+ * screen (e.g. right after a code was found), so CameraX kept posting frames to a shut-down executor / closed
+ * scanner and the app crashed.
+ */
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable
-private fun CameraScanner(onCode: (String) -> Unit) {
+private fun CameraScanner(onCode: (String) -> Unit, onError: (String) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val latestOnCode by rememberUpdatedState(onCode)
+    val latestOnError by rememberUpdatedState(onError)
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {
         BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8,
             Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build())
     }
-    var lastValue by remember { mutableStateOf<String?>(null) }
-    var lastAt by remember { mutableLongStateOf(0L) }
-    DisposableEffect(Unit) { onDispose { scanner.close(); executor.shutdown() } }
+    val active = remember { AtomicBoolean(true) }
+    val provider = remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val analysis = remember { ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build() }
+    val preview = remember { Preview.Builder().build() }
+    val last = remember { object { var value: String? = null; var at = 0L } }
+    DisposableEffect(Unit) {
+        onDispose {
+            active.set(false)
+            analysis.clearAnalyzer()
+            runCatching { provider.value?.unbind(preview, analysis) }
+            runCatching { scanner.close() }
+            executor.shutdown()
+        }
+    }
     AndroidView(factory = { c ->
         val view = PreviewView(c)
-        val providerFuture = ProcessCameraProvider.getInstance(c)
-        providerFuture.addListener({
-            val provider = providerFuture.get()
-            val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-            analysis.setAnalyzer(executor) { proxy ->
-                val media = proxy.image
-                if (media == null) { proxy.close(); return@setAnalyzer }
-                val rotation = proxy.imageInfo.rotationDegrees
-                val image = InputImage.fromMediaImage(media, rotation)
-                // Reticle in image coordinates (upright): central 75% × 40%.
-                val upW = if (rotation % 180 == 0) proxy.width else proxy.height
-                val upH = if (rotation % 180 == 0) proxy.height else proxy.width
-                val rx0 = upW * 0.125f; val rx1 = upW * 0.875f; val ry0 = upH * 0.3f; val ry1 = upH * 0.7f
-                scanner.process(image).addOnSuccessListener { codes ->
-                    val inside = codes.firstOrNull { b -> b.boundingBox?.let { it.centerX() in rx0.toInt()..rx1.toInt() && it.centerY() in ry0.toInt()..ry1.toInt() } == true }
+        preview.surfaceProvider = view.surfaceProvider
+        analysis.setAnalyzer(executor) { proxy ->
+            val media = proxy.image
+            if (media == null || !active.get()) { proxy.close(); return@setAnalyzer }
+            val rotation = proxy.imageInfo.rotationDegrees
+            val image = try { InputImage.fromMediaImage(media, rotation) } catch (e: Exception) { proxy.close(); return@setAnalyzer }
+            // Reticle in image coordinates (upright): central 75% × 40%.
+            val upW = if (rotation % 180 == 0) proxy.width else proxy.height
+            val upH = if (rotation % 180 == 0) proxy.height else proxy.width
+            val rx0 = (upW * 0.125f).toInt(); val rx1 = (upW * 0.875f).toInt(); val ry0 = (upH * 0.3f).toInt(); val ry1 = (upH * 0.7f).toInt()
+            try {
+                scanner.process(image).addOnSuccessListener { codes -> // main thread
+                    if (!active.get()) return@addOnSuccessListener
+                    val inside = codes.firstOrNull { b -> b.boundingBox?.let { it.centerX() in rx0..rx1 && it.centerY() in ry0..ry1 } == true }
                     val v = inside?.rawValue
                     val now = System.currentTimeMillis()
-                    if (v != null && (v != lastValue || now - lastAt > 3000)) { lastValue = v; lastAt = now; ContextCompat.getMainExecutor(c).execute { onCode(v) } }
+                    if (v != null && (v != last.value || now - last.at > 3000)) { last.value = v; last.at = now; latestOnCode(v) }
                 }.addOnCompleteListener { proxy.close() }
+            } catch (e: Exception) { proxy.close() } // scanner already closed while leaving the screen
+        }
+        val future = ProcessCameraProvider.getInstance(c)
+        future.addListener({
+            if (!active.get()) return@addListener
+            val p = runCatching { future.get() }.getOrElse { latestOnError("Couldn't start the camera. Type the barcode number instead."); return@addListener }
+            provider.value = p
+            try {
+                p.unbind(preview, analysis)
+                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            } catch (e: Exception) {
+                latestOnError("Couldn't start the camera (${e.message ?: "unavailable"}). Type the barcode number instead.")
             }
-            provider.unbindAll()
-            runCatching { provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis) }
         }, ContextCompat.getMainExecutor(c))
         view
     }, modifier = Modifier.fillMaxSize())

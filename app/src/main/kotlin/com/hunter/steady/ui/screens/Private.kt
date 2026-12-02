@@ -87,11 +87,9 @@ fun PhotosScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) = LockGate
     var comparing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val pendingFile = remember { mutableStateOf<java.io.File?>(null) }
     fun add(bytes: ByteArray) { val name = store.save(bytes); vm.mutatePlan { p, _ -> p.ensureDay(vm.today).photos.add(PhotoEntry(filename = name, createdAt = vm.tc.now())) } }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = pendingFile.value; if (ok && f != null) add(f.readBytes()); f?.delete()
-    }
+    // Asks for camera permission first — launching the camera app without it crashed (SecurityException).
+    val takePhoto = rememberCameraCapture(onError = { vm.messages.post(it) }) { f -> runCatching { add(f.readBytes()) }.onFailure { vm.messages.post("Couldn't save that photo.") }; f.delete() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { u -> ctx.contentResolver.openInputStream(u)?.use { add(it.readBytes()) } } }
     val d = detail
     if (d != null) {
@@ -114,7 +112,7 @@ fun PhotosScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) = LockGate
     Scaffold(topBar = { BackTopBar("Progress photos", close) }) { pad ->
         Column(Modifier.padding(pad).padding(horizontal = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { val f = store.tempCaptureFile(); pendingFile.value = f; camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)) }) { Icon(Icons.Default.PhotoCamera, null); Text(" Take") }
+                Button(onClick = takePhoto) { Icon(Icons.Default.PhotoCamera, null); Text(" Take") }
                 OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Import") }
                 OutlinedButton(enabled = compare.size == 2, onClick = { comparing = true }) { Text("Compare") }
             }

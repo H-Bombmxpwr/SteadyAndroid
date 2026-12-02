@@ -352,11 +352,20 @@ private fun SweatTests(vm: AppViewModel, g: SteadyGraph) {
     }
 }
 
-/** Log a workout in full (or edit one): name, type, intensity, minutes, start, outdoor, and set-by-set logging. */
+/**
+ * Log a workout in full (or edit one), with progressive overload built in: pick a built workout (or open today's
+ * scheduled one — it preloads automatically) and each exercise comes in at its suggested next step, with last time's
+ * numbers and the coaching note beside it. Change anything for today; if it differs from the built workout you can
+ * save today's numbers back to it as the new targets.
+ */
 @Composable
 fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: String?, close: () -> Unit) {
     val plan = g.plan!!
     val existing = editId?.let { id -> plan.dayLog(date)?.workouts?.firstOrNull { it.id == id } }
+    // Today's scheduled session that matches a built workout (new log only), e.g. "Push Day" on the calendar.
+    val scheduled = remember { if (existing != null) null else plan.allSessions(date, vm.tc.zone)
+        .filter { !it.completed && plan.dayLog(date)?.isWorkoutSkipped(it.skipKey) != true }
+        .firstOrNull { WorkoutLogging.presetFor(it.name, plan) != null } }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var minutes by remember { mutableIntStateOf(existing?.minutes ?: 45) }
     var cat by remember { mutableStateOf(existing?.category ?: WorkoutCategory.STRENGTH) }
@@ -364,20 +373,37 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
     var start by remember { mutableIntStateOf(existing?.minutesOfDay(vm.tc.zone) ?: vm.tc.minutesOfDay(vm.tc.now())) }
     var outdoor by remember { mutableStateOf(existing?.outdoor ?: false) }
     val sets = remember { mutableStateListOf<SetLog>().apply { existing?.sets?.sortedBy { it.setIndex }?.forEach { add(it) } } }
+    var presetId by remember { mutableStateOf<String?>(null) }
+    var saveToPreset by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
-    if (picking) { ExercisePicker(vm, g, { picking = false }) { n -> sets.add(SetLog(exerciseName = n, setIndex = sets.count { it.exerciseName == n }, reps = 10, createdAt = vm.tc.now())); picking = false }; return }
+
+    fun load(p: WorkoutPreset) {
+        presetId = p.id; name = p.name; minutes = p.defaultMinutes; cat = p.category; outdoor = p.outdoor; saveToPreset = false
+        sets.clear(); sets.addAll(WorkoutLogging.plannedSets(p, plan, vm.exercises, vm.tc.now()))
+    }
+    LaunchedEffect(Unit) {
+        if (presetId != null) return@LaunchedEffect
+        if (existing == null && scheduled != null) {
+            WorkoutLogging.presetFor(scheduled.name, plan)?.let { load(it) }
+            start = scheduled.startMinutes; minutes = scheduled.minutes; intensity = scheduled.intensity
+        } else if (existing != null) {
+            val p = WorkoutLogging.presetFor(existing.name, plan)
+            // A session checked off as "Done" from the day view has no sets yet — preload it so it can be filled in.
+            if (p != null && existing.sets.isEmpty()) { val keepMinutes = existing.minutes; load(p); minutes = keepMinutes }
+            else if (p != null) presetId = p.id
+        }
+    }
+    if (picking) { ExercisePicker(vm, g, { picking = false }) { n -> sets.add(SetLog(exerciseName = n, setIndex = 0, reps = 10, createdAt = vm.tc.now())); picking = false }; return }
+
+    val preset = presetId?.let { id -> plan.presets.firstOrNull { it.id == id } }
+    val exerciseOrder = sets.map { it.exerciseName }.distinctBy { it.lowercase() }
     Scaffold(topBar = { BackTopBar(if (existing == null) "Log workout" else "Edit workout", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Text("From a built workout"); ChoiceChips(plan.presets.filter { !it.isRestDay }, null, { it.name }) { p ->
-                    name = p.name; minutes = p.defaultMinutes; cat = p.category; outdoor = p.outdoor; sets.clear()
-                    p.orderedExercises.forEach { ex ->
-                        val s = Progression.suggest(ex, plan, vm.exercises)
-                        val reps = if (s.verdict == Progression.Verdict.Ready) s.reps else ex.reps
-                        val w = if (s.verdict == Progression.Verdict.Ready) s.weight else ex.weightLbs
-                        repeat(ex.sets) { i -> sets.add(SetLog(exerciseName = ex.name, setIndex = i, reps = reps, weightLbs = w, createdAt = vm.tc.now())) }
-                    }
-                }
+                Text("From a built workout")
+                ChoiceChips(plan.presets.filter { !it.isRestDay }, preset, { it.name }) { p -> load(p) }
+                if (scheduled != null && preset != null && preset.name.equals(scheduled.name, true)) Dim("Loaded from today's schedule.")
+                if (preset != null) Dim("Each exercise starts at its suggested next step. Change anything for today.")
             }
             item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true) }
             item { ChoiceChips(WorkoutCategory.entries, cat, { it.label }) { cat = it } }
@@ -385,28 +411,65 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
             item { Stepper("Length", "$minutes min", { if (minutes > 5) minutes -= 5 }, { minutes += 5 }) }
             item { Stepper("Started", ClockText.format(start), { start = (start - 15).coerceAtLeast(0) }, { start = (start + 15).coerceAtMost(1439) }) }
             item { LabeledSwitch("Outdoor", outdoor, { outdoor = it }) }
-            item { SectionHeader("Sets", Icons.Default.FitnessCenter, trailing = { TextButton(onClick = { picking = true }) { Text("Add exercise") } }) }
-            items(sets.size) { i ->
-                val s = sets[i]
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.exerciseName} #${s.setIndex + 1}", Modifier.weight(1f))
-                    NumberField("Reps", s.reps.toDouble(), { v -> sets[i] = SetLog(s.id, s.exerciseName, s.setIndex, v?.toInt() ?: 0, s.weightLbs, s.createdAt) }, Modifier.width(80.dp), decimals = false)
-                    Spacer(Modifier.width(4.dp))
-                    NumberField("lb", s.weightLbs, { v -> sets[i] = SetLog(s.id, s.exerciseName, s.setIndex, s.reps, v, s.createdAt) }, Modifier.width(90.dp))
-                    IconButton(onClick = { sets.removeAt(i) }) { Icon(Icons.Default.Close, "Remove set") }
+            item { SectionHeader("Exercises", Icons.Default.FitnessCenter, trailing = { TextButton(onClick = { picking = true }) { Text("Add exercise") } }) }
+            exerciseOrder.forEach { exName ->
+                item(key = "ex-" + exName.lowercase()) {
+                    val presetEx = preset?.exercises?.firstOrNull { it.name.equals(exName, true) }
+                    val last = remember(exName) { Progression.lastSession(exName, plan) }
+                    SteadyCard {
+                        Text(exName, fontWeight = FontWeight.Bold)
+                        presetEx?.let { Dim("Target: ${it.targetText}") }
+                        last?.let { l -> Dim("Last time (${l.date.format(DateTimeFormatter.ofPattern("MMM d"))}): " + l.sets.joinToString(", ") { "${it.reps}${it.weight?.takeIf { w -> w > 0 }?.let { w -> "×${fmt(w)}" } ?: ""}" }) }
+                        presetEx?.let { val sg = Progression.suggest(it, plan, vm.exercises)
+                            Text(sg.note, style = MaterialTheme.typography.bodySmall, color = if (sg.verdict == Progression.Verdict.Ready) Tints.workout else MaterialTheme.colorScheme.onSurfaceVariant) }
+                        sets.withIndex().filter { it.value.exerciseName.equals(exName, true) }.forEachIndexed { n, (i, s) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Set ${n + 1}", Modifier.weight(1f))
+                                NumberField("Reps", s.reps.toDouble(), { v -> sets[i] = SetLog(s.id, s.exerciseName, n, v?.toInt() ?: 0, s.weightLbs, s.createdAt) }, Modifier.width(80.dp), decimals = false)
+                                Spacer(Modifier.width(4.dp))
+                                NumberField("lb", s.weightLbs, { v -> sets[i] = SetLog(s.id, s.exerciseName, n, s.reps, v, s.createdAt) }, Modifier.width(90.dp))
+                                IconButton(onClick = { sets.removeAt(i) }) { Icon(Icons.Default.Close, "Remove set ${n + 1} of $exName") }
+                            }
+                        }
+                        TextButton(onClick = {
+                            val prev = sets.lastOrNull { it.exerciseName.equals(exName, true) }
+                            val idx = sets.indexOfLast { it.exerciseName.equals(exName, true) }
+                            sets.add(idx + 1, SetLog(exerciseName = exName, setIndex = sets.count { it.exerciseName.equals(exName, true) }, reps = prev?.reps ?: 10, weightLbs = prev?.weightLbs, createdAt = vm.tc.now()))
+                        }) { Icon(Icons.Default.Add, null); Text(" Add set") }
+                    }
+                }
+            }
+            if (preset != null) {
+                val changes = WorkoutLogging.changes(preset, sets)
+                if (changes.isNotEmpty()) item {
+                    SteadyCard(tint = Tints.workout) {
+                        LabeledSwitch("Save today's numbers to ${preset.name}", saveToPreset, { saveToPreset = it },
+                            detail = "Makes these the new targets next time.")
+                        changes.forEach { Dim("• $it") }
+                    }
                 }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (existing != null) OutlinedButton(onClick = { vm.mutatePlan { p, _ -> p.dayLog(date)?.workouts?.removeAll { it.id == existing.id } }; close() }, Modifier.weight(1f)) { Text("Delete") }
                     Button(enabled = name.isNotBlank(), modifier = Modifier.weight(1f), onClick = {
+                        // Renumber per exercise so set order matches what's on screen.
+                        val counters = mutableMapOf<String, Int>()
+                        val final = sets.filter { it.reps > 0 }.map { s -> val k = s.exerciseName.lowercase(); val n = counters.getOrDefault(k, 0); counters[k] = n + 1
+                            SetLog(s.id, s.exerciseName, n, s.reps, s.weightLbs, s.createdAt) }
+                        val writeBack = saveToPreset && preset != null
+                        val sessionKey = scheduled?.takeIf { preset != null && it.name.equals(preset.name, true) && name.trim().equals(it.name.trim(), true) }?.skipKey
                         vm.mutatePlan { p, _ ->
                             val d = p.ensureDay(date)
                             val w = existing?.let { e -> d.workouts.firstOrNull { it.id == e.id } } ?: WorkoutLog(name = name.trim(), minutes = minutes, createdAt = vm.tc.now()).also { d.workouts.add(it) }
                             w.name = name.trim(); w.minutes = minutes; w.category = cat; w.intensity = intensity; w.outdoor = outdoor
                             w.startHour = start / 60; w.startMinute = start % 60
-                            w.sets.clear(); w.sets.addAll(sets.filter { it.reps > 0 })
-                        }; close()
+                            if (existing == null && sessionKey != null && !d.isCheckedOff(scheduled!!)) w.scheduledKey = sessionKey
+                            w.sets.clear(); w.sets.addAll(final)
+                            if (writeBack) p.presets.firstOrNull { it.id == preset!!.id }?.let { WorkoutLogging.saveToPreset(it, final) }
+                        }
+                        if (writeBack) vm.messages.post("Saved new targets to ${preset!!.name}")
+                        close()
                     }) { Text("Save") }
                 }
             }

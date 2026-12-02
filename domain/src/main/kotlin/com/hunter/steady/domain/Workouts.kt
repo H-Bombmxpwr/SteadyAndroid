@@ -221,3 +221,60 @@ object WidgetLayout {
         return if (picked.isEmpty()) DEFAULT_PROTEIN_BUTTONS else picked.take(PROTEIN_BUTTON_CAPACITY)
     }
 }
+
+/**
+ * Logging a built workout with progressive overload folded in: preload each exercise at the suggested next step,
+ * and — if today's sets differ from the workout's targets — optionally save them back as the new targets.
+ */
+object WorkoutLogging {
+    /** Sets for today: the progression suggestion when it says "ready", the workout's targets otherwise. */
+    fun plannedSets(preset: WorkoutPreset, plan: Plan, db: ExerciseDatabase?, now: java.time.Instant): List<SetLog> =
+        preset.orderedExercises.flatMap { ex ->
+            val s = Progression.suggest(ex, plan, db)
+            val reps = if (s.verdict == Progression.Verdict.Ready) s.reps else ex.reps
+            val w = if (s.verdict == Progression.Verdict.Ready) s.weight else ex.weightLbs
+            (0 until maxOf(1, ex.sets)).map { i -> SetLog(exerciseName = ex.name, setIndex = i, reps = reps, weightLbs = w, createdAt = now) }
+        }
+
+    /** The built workout matching a scheduled session's name, if any. */
+    fun presetFor(sessionName: String, plan: Plan): WorkoutPreset? =
+        plan.presets.firstOrNull { !it.isRestDay && it.name.trim().equals(sessionName.trim(), ignoreCase = true) }
+
+    data class Target(val name: String, val sets: Int, val reps: Int, val weight: Double?)
+
+    private fun <T> mode(values: List<T>, tieBreak: Comparator<T>): T? =
+        values.groupingBy { it }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<T, Int>> { it.value }.thenComparator { a, b -> tieBreak.compare(b.key, a.key) }).firstOrNull()?.key
+
+    /** What today's sets say each exercise's target is: set count, the most common reps and weight (higher wins ties). */
+    fun targetsFrom(sets: List<SetLog>): List<Target> = sets.filter { it.reps > 0 }.groupBy { it.exerciseName.trim().lowercase() }.values.map { group ->
+        Target(group.first().exerciseName, group.size, mode(group.map { it.reps }, naturalOrder()) ?: 0,
+            mode(group.map { it.weightLbs ?: 0.0 }, naturalOrder())?.takeIf { it > 0 })
+    }
+
+    /** Human list of changes vs the workout ("Bench Press 3×8 @ 135 → 3×8 @ 140"); empty when nothing differs. */
+    fun changes(preset: WorkoutPreset, sets: List<SetLog>): List<String> {
+        val byName = preset.exercises.associateBy { it.name.trim().lowercase() }
+        return targetsFrom(sets).mapNotNull { t ->
+            val ex = byName[t.name.trim().lowercase()]
+            fun txt(s: Int, r: Int, w: Double?) = "$s×$r" + (w?.takeIf { it > 0 }?.let { " @ ${formatSwiftNumber(it)} lb" } ?: "")
+            when {
+                ex == null -> "${t.name}: new, ${txt(t.sets, t.reps, t.weight)}"
+                ex.sets != t.sets || ex.reps != t.reps || (ex.weightLbs ?: 0.0) != (t.weight ?: 0.0) ->
+                    "${t.name}: ${txt(ex.sets, ex.reps, ex.weightLbs)} → ${txt(t.sets, t.reps, t.weight)}"
+                else -> null
+            }
+        }
+    }
+
+    /** Make today's numbers the workout's new targets. Exercises skipped today are left as they were. */
+    fun saveToPreset(preset: WorkoutPreset, sets: List<SetLog>) {
+        for (t in targetsFrom(sets)) {
+            val ex = preset.exercises.firstOrNull { it.name.trim().equals(t.name.trim(), ignoreCase = true) }
+            if (ex == null) { preset.exercises.add(PresetExercise(name = t.name, orderIndex = (preset.exercises.maxOfOrNull { it.orderIndex } ?: -1) + 1, sets = t.sets, reps = t.reps, weightLbs = t.weight)); continue }
+            ex.sets = t.sets; ex.reps = t.reps; ex.weightLbs = t.weight
+            // Keep a rep range valid if today's reps went past it.
+            val hi = ex.repRangeHigh; if (hi != null && t.reps > hi) ex.repRangeHigh = t.reps
+            val lo = ex.repRangeLow; if (lo != null && t.reps < lo) ex.repRangeLow = t.reps
+        }
+    }
+}
