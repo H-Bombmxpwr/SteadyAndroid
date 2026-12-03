@@ -37,6 +37,8 @@ import java.time.LocalDate
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    // The system back button / gesture does exactly what the on-screen arrow does, on every screen that shows one.
+    androidx.activity.compose.BackHandler(onBack = onBack)
     TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         actions = actions, colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalSteady.current.background))
 }
@@ -123,6 +125,7 @@ private fun MealSoFar(foods: List<FoodLog>, meal: Meal?, added: String?) {
 
 @Composable
 private fun ReviewItems(items: List<MealItem>, note: String?, grounded: Boolean?, onChange: (List<MealItem>) -> Unit, onLog: (List<MealItem>) -> Unit, onCancel: () -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onCancel)
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             if (grounded != null) AssistChip(onClick = {}, label = { Text(if (grounded) "Looked up" else "Best guess") },
@@ -263,6 +266,7 @@ fun fmtAmount(v: Double): String {
  */
 @Composable
 fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (Double) -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onCancel)
     val ctx = LocalContext.current
     val memory = remember { UnitMemory(ctx) }
     val serving = remember(item) { item.serving }
@@ -444,6 +448,7 @@ private fun SavedPath(vm: AppViewModel, g: SteadyGraph, meal: Meal?, onLog: (Lis
  */
 @Composable
 private fun SavedMealPortion(sm: SavedMeal, onBack: () -> Unit, onLog: (Double) -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
     val batch = sm.servings > 1
     var amount by remember(sm.id) { mutableStateOf<Double?>(1.0) }
     SteadyCard {

@@ -40,7 +40,6 @@ fun SettingsScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit, cl
     var page by remember { mutableStateOf<SPage?>(null) }
     val p = page
     if (p != null) {
-        androidx.activity.compose.BackHandler { page = null }
         Scaffold(topBar = { BackTopBar(p.label, { page = null }) }) { pad ->
             LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { SettingsPage(vm, g, p, open) }

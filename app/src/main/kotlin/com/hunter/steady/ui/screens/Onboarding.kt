@@ -113,6 +113,7 @@ fun OnboardingScreen(vm: AppViewModel) {
         }
     }
 
+    androidx.activity.compose.BackHandler(enabled = stepIndex > 0) { stepIndex-- }
     Scaffold { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 20.dp)) {
             LinearProgressIndicator(progress = { (stepIndex + 1f) / steps.size }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))

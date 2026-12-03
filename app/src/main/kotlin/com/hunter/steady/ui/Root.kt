@@ -132,6 +132,8 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         } }
         return
     }
+    // Back from any other tab returns to the Dashboard first; back from the Dashboard leaves the app.
+    androidx.activity.compose.BackHandler(enabled = tab != Tab.DASHBOARD) { tab = Tab.DASHBOARD }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
