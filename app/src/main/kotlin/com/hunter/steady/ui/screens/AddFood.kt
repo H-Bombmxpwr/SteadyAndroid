@@ -54,16 +54,22 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
     var reviewNote by remember { mutableStateOf<String?>(null) }
     var reviewGrounded by remember { mutableStateOf<Boolean?>(null) }
 
+    // Building a meal is search → add → search again, so logging keeps you here. Each add resets the current tab
+    // (empty search box, closed portion picker) and the running total below shows what's in the meal so far.
+    var added by remember { mutableStateOf<String?>(null) }
+    var resetKey by remember { mutableIntStateOf(0) }
+    fun confirm(text: String) { added = text; review = null; resetKey++ }
     fun log(foods: List<FoodLog>) {
         vm.mutatePlan { p, _ -> p.ensureDay(date).appendFoods(foods, meal, null, vm.tc) }
-        vm.messages.post("Logged ${foods.size} item${if (foods.size == 1) "" else "s"}")
-        close()
+        confirm(if (foods.size == 1) "Added ${foods.first().name}" else "Added ${foods.size} items")
     }
 
-    Scaffold(topBar = { BackTopBar("Add food", close) }) { pad ->
+    val title = if (date == vm.today) "Add food" else "Add food · " + date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
+    Scaffold(topBar = { BackTopBar(title, close) { TextButton(onClick = close) { Text("Done", fontWeight = FontWeight.Bold) } } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             Text("Meal", style = MaterialTheme.typography.labelLarge)
             ChoiceChips(Meal.entries, meal, { it.label }) { meal = it }
+            MealSoFar(plan.dayLog(date)?.foods(meal).orEmpty(), meal, added)
             Spacer(Modifier.height(8.dp))
             val r = review
             if (r != null) {
@@ -76,7 +82,7 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
             }
             Spacer(Modifier.height(8.dp))
             val onItems: (List<MealItem>, String?, Boolean?) -> Unit = { items, note, grounded -> review = items; reviewNote = note; reviewGrounded = grounded }
-            when (path) {
+            key(path, resetKey) { when (path) {
                 FoodPath.SEARCH -> SearchPath(vm, g, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams ->
                     log(listOf(item.toLog(grams, meal, "off", vm.tc.now()))) }
                 FoodPath.SCAN -> BarcodePath(vm) { item, grams -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now()))) }
@@ -87,12 +93,30 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
                 FoodPath.CUSTOM -> CustomPath(vm, g) { food, saveAs ->
                     // Auto-save the custom food (by name, no duplicates) and log it in one mutation.
                     vm.mutate { graph -> saveAs(graph); graph.plan?.ensureDay(date)?.appendFoods(listOf(food), meal, null, vm.tc) }
-                    vm.messages.post("Logged ${food.name} · saved to My foods"); close()
+                    confirm("Added ${food.name} · saved to My foods")
                 }
                 FoodPath.QUICK -> QuickAddPath { cal, protein ->
-                    vm.mutatePlan { p, _ -> val d = p.ensureDay(date); d.caloriesEaten += cal; d.proteinGrams += protein }; close()
+                    vm.mutatePlan { p, _ -> val d = p.ensureDay(date); d.caloriesEaten += cal; d.proteinGrams += protein }
+                    confirm("Added $cal cal · $protein g protein to the day")
                 }
-            }
+            } }
+        }
+    }
+}
+
+/** What's already in this meal on this day, plus a confirmation of the last add. */
+@Composable
+private fun MealSoFar(foods: List<FoodLog>, meal: Meal?, added: String?) {
+    if (foods.isEmpty() && added == null) return
+    SteadyCard(Modifier.padding(top = 6.dp), tint = Tints.food) {
+        added?.let { Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.CheckCircle, null, tint = Tints.supplement, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+            Text(it, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        } }
+        if (foods.isNotEmpty()) {
+            Text("${meal?.label ?: "This meal"} so far: ${foods.size} item${if (foods.size == 1) "" else "s"} · ${foods.sumOf { it.calories }} cal · ${foods.sumOf { it.proteinGrams }} g protein",
+                style = MaterialTheme.typography.bodyMedium)
+            Dim(foods.joinToString(", ") { it.name }, Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -146,7 +170,8 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> U
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<FoodItem?>(null) }
-    LaunchedEffect(query) {
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(query, attempt) {
         if (query.trim().length < 2) { results = emptyList(); error = null; loading = false; return@LaunchedEffect }
         kotlinx.coroutines.delay(450) // debounce; a newer keystroke cancels this effect
         loading = true; error = null
@@ -171,7 +196,11 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> U
     OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search your foods and Open Food Facts") }, leadingIcon = { Icon(Icons.Default.Search, null) },
         singleLine = true, trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search") } })
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { val qq = query; query = ""; query = qq }) { Text("Retry") } }
+    // Retry bumps a key so the search really re-runs (it used to set the same text back, which did nothing).
+    error?.let { Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        TextButton(onClick = { attempt++ }) { Text("Retry") }
+    } }
     LazyColumn {
         if (myMatches.isNotEmpty()) {
             item { SectionHeader("My foods", Icons.Default.Kitchen) }

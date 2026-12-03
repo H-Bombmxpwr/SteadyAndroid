@@ -22,7 +22,12 @@ object OpenFoodFacts {
         fun d(k: String) = (n[k] as? JsonPrimitive)?.doubleOrNull
         val kcal = d("energy-kcal_100g") ?: return null
         val rawName = (p["product_name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: fallbackName ?: return null
-        val brands = (p["brands"] as? JsonPrimitive)?.contentOrNull
+        // Legacy API: "Brand A, Brand B". Search API: ["xx:Brand A", ...].
+        val brands = when (val b = p["brands"]) {
+            is JsonPrimitive -> b.contentOrNull
+            is JsonArray -> b.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.substringAfter(':')?.trim()?.takeIf { s -> s.isNotEmpty() } }.joinToString(", ").ifEmpty { null }
+            else -> null
+        }
         val keys = listOf("saturated-fat_100g", "trans-fat_100g", "cholesterol_100g", "sodium_100g", "fiber_100g", "sugars_100g",
             "potassium_100g", "calcium_100g", "iron_100g")
         val micro = OpenFoodFactsMapping.micro(keys.associateWith { d(it) })
@@ -53,24 +58,50 @@ object OpenFoodFacts {
     suspend fun search(query: String, limit: Int = 25): List<FoodItem> {
         cache[query]?.let { return it }
         var last: Exception = OFFError("Couldn't reach Open Food Facts — check your connection, or use Custom Food.")
-        for (attempt in 0 until 3) {
+        for (attempt in 0 until 2) {
             if (attempt > 0) delay(attempt * 1500L)
-            try { return perform(query, limit).also { cache[query] = it } }
+            try { return perform(query, limit).also { if (it.isNotEmpty()) cache[query] = it } }
             catch (e: OFFError) { last = e; if (e.message?.contains("rate") == true) break }
             catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; last = OFFError("Couldn't reach Open Food Facts — check your connection, or use Custom Food.") }
         }
         throw last
     }
 
-    private suspend fun perform(query: String, limit: Int): List<FoodItem> = withContext(Dispatchers.IO) {
+    /**
+     * Open Food Facts' search service (search.openfoodfacts.org). The legacy /cgi/search.pl endpoint now answers
+     * 503 almost every time — that was the "error when searching". It stays as a fallback only.
+     */
+    private suspend fun perform(query: String, limit: Int): List<FoodItem> {
+        val primary = runCatching { searchService(query) }
+        primary.getOrNull()?.let { return it.take(limit) }
+        val e = primary.exceptionOrNull()
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        return try { legacy(query, limit) } catch (e2: kotlinx.coroutines.CancellationException) { throw e2 } catch (e2: Exception) { throw (e as? OFFError) ?: (e2 as? OFFError) ?: OFFError("Couldn't reach Open Food Facts — check your connection, or use Custom food.") }
+    }
+
+    private suspend fun searchService(query: String): List<FoodItem> {
+        val url = "https://search.openfoodfacts.org/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query).addQueryParameter("page_size", "50")
+            .addQueryParameter("fields", "code,$FIELDS").build()
+        val (code, body) = try { Http.await(Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build()) }
+            catch (e: java.io.IOException) { throw OFFError("Couldn't reach Open Food Facts — check your connection, or use Custom food.") }
+        if (code == 429) throw OFFError("Open Food Facts is rate-limiting — wait a few seconds, then try again.")
+        if (code != 200) throw OFFError("Open Food Facts search is having trouble ($code). Try again in a moment.")
+        val hits = (runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: throw OFFError("Open Food Facts sent something unreadable. Try again."))["hits"] as? JsonArray
+            ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            OpenFoodFactsMapping.rank(hits.mapNotNull { (it as? JsonObject)?.let { p -> item(p, null)?.copy(barcode = (p["code"] as? JsonPrimitive)?.contentOrNull) } }, query)
+        }
+    }
+
+    private suspend fun legacy(query: String, limit: Int): List<FoodItem> {
         val url = "https://us.openfoodfacts.org/cgi/search.pl".toHttpUrl().newBuilder()
             .addQueryParameter("search_terms", query).addQueryParameter("search_simple", "1").addQueryParameter("action", "process")
             .addQueryParameter("json", "1").addQueryParameter("sort_by", "unique_scans_n").addQueryParameter("page_size", "$limit")
             .addQueryParameter("fields", FIELDS).build()
-        Http.client.newCall(Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build()).execute().use { r ->
-            if (r.code != 200) throw OFFError(if (r.code == 429) "Open Food Facts is rate-limiting — wait a few seconds, then try again." else "Couldn't reach Open Food Facts — check your connection, or use Custom Food.")
-            val products = Json.parseToJsonElement(r.body.string()).jsonObject["products"] as? JsonArray ?: JsonArray(emptyList())
-            OpenFoodFactsMapping.rank(products.mapNotNull { (it as? JsonObject)?.let { p -> item(p, null) } }, query)
-        }
+        val (code, body) = Http.await(Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build())
+        if (code != 200) throw OFFError(if (code == 429) "Open Food Facts is rate-limiting — wait a few seconds, then try again." else "Couldn't reach Open Food Facts — check your connection, or use Custom food.")
+        val products = (runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull())?.get("products") as? JsonArray ?: JsonArray(emptyList())
+        return withContext(Dispatchers.Default) { OpenFoodFactsMapping.rank(products.mapNotNull { (it as? JsonObject)?.let { p -> item(p, null) } }, query) }
     }
 }

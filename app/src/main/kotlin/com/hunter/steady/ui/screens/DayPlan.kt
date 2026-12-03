@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -22,7 +23,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun DayPlanScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit) {
     val plan = g.plan!!; val profile = g.profile!!
-    var date by remember { mutableStateOf(vm.today) }
+    var date by rememberSaveable { mutableStateOf(vm.today) } // survives opening Add food / day detail
     var shape by remember { mutableStateOf(false) }
     var foodMenu by remember { mutableStateOf(false) }
     val t = vm.targets(g, date) ?: return

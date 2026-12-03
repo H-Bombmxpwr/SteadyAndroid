@@ -1,6 +1,17 @@
 package com.hunter.steady.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -19,18 +30,126 @@ import com.hunter.steady.ui.theme.Tints
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/** Port of 75/Views/Day/DayDetailView.swift — every journal field for one date (today or a backfilled day). */
+private const val DAY_PAGES = 7301 // ±10 years around the day the screen was opened
+private const val DAY_ANCHOR = DAY_PAGES / 2
+
+/**
+ * Port of 75/Views/Day/DayDetailView.swift — every journal field for one date, now swipeable day to day
+ * (MyFitnessPal-style): a week strip on top with a check on every day that has food logged; swipe left/right or
+ * tap a day to move. State is saveable, so coming back from Add food / Edit food lands on the same day.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DayDetailScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Overlay) -> Unit, close: () -> Unit) {
     val plan = g.plan!!
+    val today = vm.today
+    val anchor = rememberSaveable { date } // page DAY_ANCHOR is the date this screen was opened on
+    fun dateOf(page: Int): LocalDate = anchor.plusDays((page - DAY_ANCHOR).toLong())
+    fun pageOf(d: LocalDate): Int = (DAY_ANCHOR + java.time.temporal.ChronoUnit.DAYS.between(anchor, d)).toInt().coerceIn(0, DAY_PAGES - 1)
+    val pager = rememberPagerState(initialPage = DAY_ANCHOR) { DAY_PAGES }
+    val scope = rememberCoroutineScope()
+    val selected = dateOf(pager.currentPage)
+    fun go(d: LocalDate) { scope.launch { val target = pageOf(d); if (kotlin.math.abs(target - pager.currentPage) > 7) pager.scrollToPage(target) else pager.animateScrollToPage(target) } }
+    var editing by remember { mutableStateOf<Pair<LocalDate, FoodLog>?>(null) }
+    var picking by remember { mutableStateOf(false) }
+
+    val e = editing
+    if (e != null) { FoodEditor(vm, e.first, e.second) { editing = null }; return }
+    val title = when (selected) {
+        today -> "Today"; today.minusDays(1) -> "Yesterday"; today.plusDays(1) -> "Tomorrow"
+        else -> selected.format(DateTimeFormatter.ofPattern(if (selected.year == today.year) "EEE, MMM d" else "EEE, MMM d, yyyy"))
+    }
+    Scaffold(topBar = { BackTopBar(title, close) {
+        if (selected != today) TextButton(onClick = { go(today) }) { Text("Today") }
+        IconButton(onClick = { picking = true }) { Icon(Icons.Default.CalendarMonth, "Pick a date") }
+    } }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            WeekStrip(plan, selected, today, vm.tc.firstDayOfWeek) { go(it) }
+            HorizontalPager(pager, Modifier.fillMaxSize(), key = { it }) { page -> DayPage(vm, g, dateOf(page), open) { f -> editing = dateOf(page) to f } }
+        }
+    }
+    if (picking) {
+        val zoneUtc = java.time.ZoneOffset.UTC
+        val state = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDay(zoneUtc).toInstant().toEpochMilli())
+        DatePickerDialog(onDismissRequest = { picking = false }, confirmButton = { TextButton(onClick = {
+            state.selectedDateMillis?.let { go(java.time.Instant.ofEpochMilli(it).atZone(zoneUtc).toLocalDate()) }; picking = false
+        }) { Text("Go") } }, dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } }) { DatePicker(state) }
+    }
+}
+
+/** S M T W T F S for the selected day's week; ✓ = food logged that day, dot = today, ring = the day you're on. */
+@Composable
+private fun WeekStrip(plan: Plan, selected: LocalDate, today: LocalDate, firstDay: java.time.DayOfWeek, onPick: (LocalDate) -> Unit) {
+    val start = selected.with(java.time.temporal.TemporalAdjusters.previousOrSame(firstDay))
+    val accent = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+        (0L until 7L).forEach { i ->
+            val d = start.plusDays(i)
+            val log = plan.dayLog(d)
+            val logged = log != null && (log.foods.isNotEmpty() || log.caloriesEaten > 0)
+            val isSel = d == selected
+            val label = d.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault())
+            Column(Modifier.weight(1f).clickable { onPick(d) }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(5.dp).background(if (d == today) accent else Color.Transparent, CircleShape))
+                Spacer(Modifier.height(2.dp))
+                Text(label, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSel) accent else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                val ring = if (isSel) accent else MaterialTheme.colorScheme.outline
+                Box(Modifier.size(34.dp).border(if (isSel) 2.dp else 1.dp, ring, CircleShape)
+                    .background(if (logged) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else Color.Transparent, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    if (logged) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(20.dp))
+                    else Text("${d.dayOfMonth}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(if (logged) "${log!!.totalCalories}" else " ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** One day's journal (food by meal, water, weight, supplements, workouts, notes, photos). */
+@Composable
+private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Overlay) -> Unit, onEdit: (FoodLog) -> Unit) {
+    val plan = g.plan!!
     val day = plan.dayLog(date) ?: DayLog(date = date)
     val t = vm.targets(g, date) ?: return
-    var editing by remember { mutableStateOf<FoodLog?>(null) }
-    val title = if (date == vm.today) "Today" else date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
-    val e = editing
-    if (e != null) { FoodEditor(vm, date, e) { editing = null }; return }
-    Scaffold(topBar = { BackTopBar(title, close) }) { pad ->
-        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val units = remember { UnitMemory(ctx) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // Multi-select delete: long-press checks a food, then taps check/uncheck more (any meal), then delete just those.
+    val selected = remember(date) { mutableStateListOf<String>() }
+    val selecting = selected.isNotEmpty()
+    var confirmDelete by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = selecting) { selected.clear() }
+    fun toggle(f: FoodLog) { if (f.id in selected) selected.remove(f.id) else selected.add(f.id) }
+    if (confirmDelete) {
+        val picked = day.foods.filter { it.id in selected }
+        AlertDialog(onDismissRequest = { confirmDelete = false },
+            title = { Text(if (picked.size == 1) "Delete ${picked.first().name}?" else "Delete ${picked.size} foods?") },
+            text = { Text(picked.joinToString("\n") { "• ${it.name} — ${it.calories} cal" } + "\n\n${picked.sumOf { it.calories }} cal total") },
+            confirmButton = { TextButton(onClick = {
+                val ids = selected.toSet()
+                vm.mutatePlan { p, _ -> p.dayLog(date)?.let { d -> ids.forEach { id -> d.removeFood(id) } } }
+                selected.clear(); confirmDelete = false
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (selecting) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f), tonalElevation = 6.dp, shadowElevation = 8.dp) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val picked = day.foods.filter { it.id in selected }
+                Column(Modifier.weight(1f)) {
+                    Text("${picked.size} selected", fontWeight = FontWeight.Bold)
+                    Dim("${picked.sumOf { it.calories }} cal · tap foods to add or remove")
+                }
+                TextButton(onClick = { selected.clear() }) { Text("Cancel") }
+                Button(onClick = { confirmDelete = true }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                    Icon(Icons.Default.Delete, null); Text(" Delete") }
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (selecting) 96.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 SteadyCard {
                     Row { StatTile("Calories", "${day.totalCalories}", Modifier.weight(1f), Tints.food, "of ${t.calories}"); Spacer(Modifier.width(8.dp))
@@ -82,12 +201,19 @@ fun DayDetailScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                             }
                         }
                         foods.forEach { f ->
-                            Row(Modifier.fillMaxWidth().clickable { editing = f }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(8.dp)) { Surface(color = Tints.density(f.density), shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxSize()) {} }
+                            // Tap = edit; long-press = delete (with confirm).
+                            Row(Modifier.fillMaxWidth().combinedClickable(
+                                    onClick = { if (selecting) toggle(f) else onEdit(f) },
+                                    onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); toggle(f) })
+                                .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (selecting) Checkbox(checked = f.id in selected, onCheckedChange = { toggle(f) }, modifier = Modifier.size(32.dp))
+                                else Box(Modifier.size(8.dp)) { Surface(color = Tints.density(f.density), shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxSize()) {} }
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(f.name)
-                                    Dim("${f.calories} cal · ${f.proteinGrams} g · ${f.minutesOfDay(vm.tc.zone).let(ClockText::format)}${if (f.timeWasAdjusted) " (adjusted)" else ""}" +
+                                    // Amount eaten first (in the unit you log it in), then calories and protein — "20 g" alone read as the portion.
+                                    val amount = amountText(f, units)
+                                    Dim((amount?.let { "$it · " } ?: "") + "${f.calories} cal · ${f.proteinGrams} g protein · ${f.minutesOfDay(vm.tc.zone).let(ClockText::format)}${if (f.timeWasAdjusted) " (adjusted)" else ""}" +
                                         (if (f.source == "ai") " · AI estimate" else "") + (if (f.partialNutrition) " · partial nutrition" else ""))
                                 }
                                 if (f.favorite) Icon(Icons.Default.Star, "Favorite", tint = Tints.warn, modifier = Modifier.size(16.dp))
@@ -243,4 +369,10 @@ fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Un
             }
         }
     }
+}
+
+/** "100 g", or "3.5 oz" for foods you log in ounces; null when the entry has no weight (e.g. a quick estimate). */
+private fun amountText(f: FoodLog, units: UnitMemory): String? {
+    val g = f.grams?.takeIf { it > 0 } ?: return null
+    return if (units.get(f.name) == PortionUnit.OUNCE) "${fmt(g / Portions.GRAMS_PER_OUNCE, 1)} oz" else "${fmt(Math.round(g).toDouble(), 0)} g"
 }

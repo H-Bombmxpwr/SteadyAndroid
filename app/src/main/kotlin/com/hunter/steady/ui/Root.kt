@@ -83,7 +83,10 @@ sealed class Overlay {
 @Composable
 fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
     var tab by rememberSaveable { mutableStateOf(Tab.DASHBOARD) }
-    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    // Overlays stack: closing one returns to whatever opened it (Add food → that day's detail, not the dashboard).
+    val overlays = remember { mutableStateListOf<Overlay>() }
+    // Tabs keep their rememberSaveable state (e.g. Day Plan's selected date) while an overlay covers them.
+    val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val link by DeepLinks.pending.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.messages.flow.collect { snackbar.showSnackbar(it) } }
@@ -99,22 +102,25 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
     }
     LaunchedEffect(link) {
         when (link) {
-            "log-food" -> overlay = Overlay.AddFood(vm.today)
-            "log-workout" -> overlay = Overlay.LogWorkout(vm.today)
-            "today" -> overlay = Overlay.Day(vm.today)
-            "day-plan" -> tab = Tab.DAY_PLAN
-            "calendar" -> tab = Tab.CALENDAR
-            "groceries", "planning" -> overlay = Overlay.Planning
-            "photos" -> { tab = Tab.CALENDAR; overlay = Overlay.Photos } // still behind the photo lock
+            "log-food" -> overlays.reset(Overlay.AddFood(vm.today))
+            "log-workout" -> overlays.reset(Overlay.LogWorkout(vm.today))
+            "today" -> overlays.reset(Overlay.Day(vm.today))
+            "day-plan" -> { overlays.clear(); tab = Tab.DAY_PLAN }
+            "calendar" -> { overlays.clear(); tab = Tab.CALENDAR }
+            "groceries", "planning" -> overlays.reset(Overlay.Planning)
+            "photos" -> { tab = Tab.CALENDAR; overlays.reset(Overlay.Photos) } // still behind the photo lock
         }
         if (link != null) DeepLinks.pending.value = null
     }
-    val open: (Overlay) -> Unit = { overlay = it }
-    val current = overlay
+    val open: (Overlay) -> Unit = { overlays.add(it) }
+    val current = overlays.lastOrNull()
     if (current != null) {
-        androidx.activity.compose.BackHandler { overlay = null }
-        val close = { overlay = null }
-        when (current) {
+        // Each stacked overlay keeps its saveable state (e.g. which day Day detail is swiped to) while another covers it.
+        val overlayKey = "overlay-${overlays.size}-$current"
+        fun pop() { overlays.removeLastOrNull(); tabStates.removeState(overlayKey) }
+        androidx.activity.compose.BackHandler { pop() }
+        val close: () -> Unit = { pop() }
+        tabStates.SaveableStateProvider(overlayKey) { when (current) {
             is Overlay.AddFood -> AddFoodScreen(vm, g, current.date, current.meal, close)
             is Overlay.Day -> DayDetailScreen(vm, g, current.date, open, close)
             is Overlay.LogWorkout -> LogWorkoutScreen(vm, g, current.date, current.editId, close)
@@ -123,7 +129,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
             Overlay.Friends -> FriendsScreen(vm, g, close)
             Overlay.Cycle -> CycleScreen(vm, g, close)
             Overlay.Planning -> PlanningScreen(vm, g, close)
-        }
+        } }
         return
     }
     Scaffold(
@@ -137,7 +143,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
+            tabStates.SaveableStateProvider(tab.name) { when (tab) {
                 Tab.DASHBOARD -> when (g.profile!!.mode) {
                     AppMode.WEIGHT_LOSS -> DashboardScreen(vm, g, open)
                     AppMode.ATHLETE -> AthleteDashboardScreen(vm, g, open)
@@ -147,7 +153,9 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
                 Tab.STATS -> StatsScreen(vm, g)
                 Tab.CALENDAR -> CalendarScreen(vm, g, open)
                 Tab.WORKOUTS -> WorkoutsScreen(vm, g, open)
-            }
+            } }
         }
     }
 }
+
+private fun androidx.compose.runtime.snapshots.SnapshotStateList<Overlay>.reset(o: Overlay) { clear(); add(o) }
