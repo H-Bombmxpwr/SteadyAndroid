@@ -294,6 +294,17 @@ class DayLog(
         foods(meal).forEachIndexed { offset, food -> food.setEatenTime(minutesOfDay + offset, date, tc) }
     }
 
+    /**
+     * Move foods to another meal. They keep their order and get that meal's time: right after its existing items,
+     * or [mealStartMinutes] (the meal's scheduled time) when it's empty — so breakfast moved to dinner isn't left at 7:30 AM.
+     */
+    fun moveFoods(ids: Set<String>, to: Meal, mealStartMinutes: Int, tc: TimeContext) {
+        val moving = foods.filter { it.id in ids }.sortedBy { it.occurredAt }
+        val staying = foods(to).filter { it.id !in ids }
+        val start = staying.lastOrNull()?.let { it.minutesOfDay(tc.zone) + 1 } ?: mealStartMinutes
+        moving.forEachIndexed { i, f -> f.meal = to; f.setEatenTime((start + i).coerceIn(0, 1439), date, tc) }
+    }
+
     fun removeFood(id: String) { foods.removeAll { it.id == id } }
     fun removeMeal(meal: Meal?) { val doomed = foods(meal).map { it.id }.toSet(); foods.removeAll { it.id in doomed } }
 

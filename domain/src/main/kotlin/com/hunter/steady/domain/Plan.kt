@@ -155,6 +155,26 @@ class Plan(
     }
 
     fun mealSlot(meal: Meal) = mealSlots.firstOrNull { it.meal == meal }
+    /** The meal's scheduled clock time (your meal schedule), else its typical time. */
+    fun mealMinutes(meal: Meal): Int = mealSlot(meal)?.minutesOfDay ?: meal.typicalMinutesOfDay
+
+    /**
+     * Move or copy foods to a meal on any day (same day included). Copies are new entries (not favorites, not tied
+     * to a planning op); moves keep their identity. Either way they line up after the target meal's items.
+     * Returns how many foods were transferred.
+     */
+    fun transferFoods(from: LocalDate, ids: Set<String>, to: LocalDate, meal: Meal, copy: Boolean, tc: TimeContext): Int {
+        val source = dayLog(from) ?: return 0
+        val picked = source.foods.filter { it.id in ids }.sortedBy { it.occurredAt }
+        if (picked.isEmpty()) return 0
+        val target = ensureDay(to)
+        val moved = if (copy) picked.map { it.copyLog().also { c -> c.createdAt = tc.now(); c.favorite = false; c.planningOpID = null } }
+            else picked
+        if (!copy && from != to) { source.detachFoods(picked); target.foods.addAll(moved) }
+        if (copy) target.foods.addAll(moved)
+        target.moveFoods(moved.map { it.id }.toSet(), meal, mealMinutes(meal), tc)
+        return moved.size
+    }
 
     fun sweatProfile(matching: WorkoutCategory? = null, intensity: WorkoutIntensity? = null,
                      zone: ZoneId = ZoneId.systemDefault()): SweatProfile? =

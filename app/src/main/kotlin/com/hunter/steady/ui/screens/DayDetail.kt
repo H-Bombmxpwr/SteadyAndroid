@@ -1,6 +1,15 @@
 package com.hunter.steady.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -124,6 +133,17 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
     var confirmDelete by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = selecting) { selected.clear() }
     fun toggle(f: FoodLog) { if (f.id in selected) selected.remove(f.id) else selected.add(f.id) }
+    var transfer by remember { mutableStateOf<Boolean?>(null) } // true = copy, false = move
+    transfer?.let { copy ->
+        val picked = day.foods.filter { it.id in selected }
+        TransferDialog(copy, picked, date, vm.today, onDismiss = { transfer = null }) { toDate, meal ->
+            val ids = selected.toSet()
+            vm.mutatePlan { p, _ -> p.transferFoods(date, ids, toDate, meal, copy, vm.tc) }
+            val where = meal.label + if (toDate != date) " on " + toDate.format(DateTimeFormatter.ofPattern("EEE, MMM d")) else ""
+            vm.messages.post("${if (copy) "Copied" else "Moved"} ${ids.size} to $where")
+            selected.clear(); transfer = null
+        }
+    }
     if (confirmDelete) {
         val picked = day.foods.filter { it.id in selected }
         AlertDialog(onDismissRequest = { confirmDelete = false },
@@ -138,18 +158,24 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
     }
     Box(Modifier.fillMaxSize()) {
         if (selecting) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f), tonalElevation = 6.dp, shadowElevation = 8.dp) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 val picked = day.foods.filter { it.id in selected }
-                Column(Modifier.weight(1f)) {
-                    Text("${picked.size} selected", fontWeight = FontWeight.Bold)
-                    Dim("${picked.sumOf { it.calories }} cal · tap foods to add or remove")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${picked.size} selected · ${picked.sumOf { it.calories }} cal", fontWeight = FontWeight.Bold)
+                        Dim("Tap foods to add or remove")
+                    }
+                    TextButton(onClick = { selected.clear() }) { Text("Cancel") }
                 }
-                TextButton(onClick = { selected.clear() }) { Text("Cancel") }
-                Button(onClick = { confirmDelete = true }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
-                    Icon(Icons.Default.Delete, null); Text(" Delete") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { transfer = false }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.DriveFileMove, null); Text(" Move") }
+                    OutlinedButton(onClick = { transfer = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.ContentCopy, null); Text(" Copy") }
+                    Button(onClick = { confirmDelete = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Icon(Icons.Default.Delete, null); Text(" Delete") }
+                }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (selecting) 96.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (selecting) 150.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 SteadyCard {
                     Row { StatTile("Calories", "${day.totalCalories}", Modifier.weight(1f), Tints.food, "of ${t.calories}"); Spacer(Modifier.width(8.dp))
@@ -165,13 +191,30 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
             item {
                 SectionHeader("Food", Icons.Default.Restaurant, Tints.food, trailing = { TextButton(onClick = { open(Overlay.AddFood(date)) }) { Text("Add") } })
             }
+            // Every meal in your meal schedule gets a card (even when empty), plus any other meal with food.
+            // Tapping a card opens Add food for that meal on this day.
+            val scheduled = plan.activeMealSlots.map { it.meal }.toSet()
             (Meal.entries.map { it as Meal? } + listOf(null)).forEach { m ->
                 val foods = day.foods(m)
-                if (foods.isNotEmpty()) item {
-                    SteadyCard(tint = Tints.meal(m)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(m?.label ?: "Other", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Dim("${day.calories(m)} cal")
+                if (foods.isNotEmpty() || (m != null && m in scheduled)) item {
+                    var macrosOpen by rememberSaveable(m?.raw ?: "other") { mutableStateOf(false) }
+                    SteadyCard(tint = Tints.meal(m), onClick = { if (!selecting) open(Overlay.AddFood(date, m)) }) {
+                        // The whole header (name → calories) is the tap target for adding to this meal.
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !selecting) { open(Overlay.AddFood(date, m)) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(m?.label ?: "Other", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(6.dp))
+                            if (!selecting) Icon(Icons.Default.AddCircleOutline, "Add food to ${m?.label ?: "this meal"}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.weight(1f))
+                            if (foods.isEmpty()) { Dim("Tap to add"); return@Row }
+                            // Calories are their own tap target: expand/collapse this meal's macros in place.
+                            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { macrosOpen = !macrosOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Dim("${day.calories(m)} cal")
+                                val turn by animateFloatAsState(if (macrosOpen) 180f else 0f, label = "chevron")
+                                Icon(Icons.Default.ExpandMore, if (macrosOpen) "Hide macros" else "Show macros", Modifier.size(18.dp).rotate(turn),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             var menu by remember { mutableStateOf(false) }
                             var naming by remember { mutableStateOf(false) }
                             if (naming) {
@@ -199,6 +242,9 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                                     DropdownMenuItem({ Text("Delete meal") }, onClick = { menu = false; vm.mutatePlan { p, _ -> p.ensureDay(date).removeMeal(m) } })
                                 }
                             }
+                        }
+                        AnimatedVisibility(macrosOpen && foods.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            MealMacros(foods)
                         }
                         foods.forEach { f ->
                             // Tap = edit; long-press = delete (with confirm).
@@ -375,4 +421,50 @@ fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Un
 private fun amountText(f: FoodLog, units: UnitMemory): String? {
     val g = f.grams?.takeIf { it > 0 } ?: return null
     return if (units.get(f.name) == PortionUnit.OUNCE) "${fmt(g / Portions.GRAMS_PER_OUNCE, 1)} oz" else "${fmt(Math.round(g).toDouble(), 0)} g"
+}
+
+/** Pick where selected foods go: a meal (required) and a day (this one by default; ‹ › to change). */
+@Composable
+private fun TransferDialog(copy: Boolean, foods: List<FoodLog>, from: LocalDate, today: LocalDate, onDismiss: () -> Unit, onConfirm: (LocalDate, Meal) -> Unit) {
+    var meal by remember { mutableStateOf<Meal?>(null) }
+    var day by remember { mutableStateOf(from) }
+    val onlyFrom = foods.map { it.meal }.distinct().singleOrNull()
+    val sameSpot = !copy && day == from && meal != null && meal == onlyFrom
+    val verb = if (copy) "Copy" else "Move"
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("$verb ${if (foods.size == 1) foods.first().name else "${foods.size} foods"}") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("To meal", style = MaterialTheme.typography.labelLarge)
+            ChoiceChips(Meal.entries, meal, { it.label }) { meal = it }
+            val dayLabel = when (day) { today -> "Today"; today.plusDays(1) -> "Tomorrow"; today.minusDays(1) -> "Yesterday"
+                else -> day.format(DateTimeFormatter.ofPattern("EEE, MMM d")) }
+            Stepper("Day", dayLabel, { day = day.minusDays(1) }, { day = day.plusDays(1) })
+            Text(dayLabel + (if (day == from) " (same day)" else ""), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (sameSpot) Dim("They're already in ${meal!!.label}.")
+        } },
+        confirmButton = { TextButton(enabled = meal != null && !sameSpot, onClick = { onConfirm(day, meal!!) }) { Text(verb) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+/** A meal's macros: grams and share of the meal's calories, plus the minor nutrients in one line. */
+@Composable
+private fun MealMacros(foods: List<FoodLog>) {
+    val f = NutritionFacts().also { n -> foods.forEach { n.add(it.facts) } }
+    val protein = foods.sumOf { it.proteinGrams }.toDouble()
+    val kcal = maxOf(1, foods.sumOf { it.calories }).toDouble()
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Triple("Protein", protein, 4.0), Triple("Carbs", f.carbsGrams, 4.0), Triple("Fat", f.fatGrams, 9.0)).forEach { (label, g, perG) ->
+                val pct = (g * perG / kcal * 100).coerceIn(0.0, 100.0)
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)).padding(10.dp)) {
+                    Dim(label)
+                    Text("${fmt(g, 0)} g", fontWeight = FontWeight.Bold)
+                    LinearProgressIndicator(progress = { (pct / 100).toFloat() }, Modifier.fillMaxWidth().padding(vertical = 4.dp).height(4.dp))
+                    Dim("${fmt(pct, 0)}% of cal")
+                }
+            }
+        }
+        Dim("${fmt(f.fiberGrams, 0)} g fiber · ${fmt(f.sugarGrams, 0)} g sugar · ${fmt(f.saturatedFatGrams, 0)} g sat fat · ${fmt(f.sodiumMg, 0)} mg sodium",
+            Modifier.padding(top = 6.dp))
+    }
 }

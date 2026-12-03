@@ -101,3 +101,42 @@ class WorkoutLoggingTests {
         assertNull(WorkoutLogging.presetFor("Long Run", plan))
     }
 }
+
+class MoveFoodsTests {
+    @Test fun movedFoodsJoinTheMealAfterItsItems() {
+        val day = DayLog(date = T.today)
+        val tc = T.tc
+        fun food(n: String, meal: Meal, min: Int) = FoodLog(name = n, calories = 100, proteinGrams = 5, meal = meal, createdAt = T.now).also { it.setEatenTime(min, T.today, tc); day.foods.add(it) }
+        val eggs = food("Eggs", Meal.BREAKFAST, 450); val toast = food("Toast", Meal.BREAKFAST, 451)
+        food("Rice", Meal.DINNER, 1110)
+        day.moveFoods(setOf(eggs.id, toast.id), Meal.DINNER, 1110, tc)
+        assertEquals(listOf("Rice", "Eggs", "Toast"), day.foods(Meal.DINNER).map { it.name })
+        assertEquals(1111, eggs.minutesOfDay(tc.zone)); assertTrue(day.foods(Meal.BREAKFAST).isEmpty())
+    }
+
+    @Test fun movingIntoAnEmptyMealUsesItsScheduledTime() {
+        val day = DayLog(date = T.today)
+        val f = FoodLog(name = "Yogurt", calories = 120, proteinGrams = 15, meal = Meal.BREAKFAST, createdAt = T.now).also { day.foods.add(it) }
+        day.moveFoods(setOf(f.id), Meal.AFTERNOON_SNACK, 930, T.tc)
+        assertEquals(Meal.AFTERNOON_SNACK, f.meal); assertEquals(930, f.minutesOfDay(T.zone))
+    }
+}
+
+class TransferFoodsTests {
+    @Test fun copyToTomorrowKeepsTheOriginal() {
+        val plan = T.plan(); val today = plan.ensureDay(T.today)
+        val f = FoodLog(name = "Chicken", calories = 200, proteinGrams = 30, meal = Meal.LUNCH, createdAt = T.now).also { today.foods.add(it) }
+        assertEquals(1, plan.transferFoods(T.today, setOf(f.id), T.today.plusDays(1), Meal.DINNER, copy = true, tc = T.tc))
+        assertEquals(1, plan.dayLog(T.today)!!.foods.size)
+        val c = plan.dayLog(T.today.plusDays(1))!!.foods(Meal.DINNER).single()
+        assertNotEquals(f.id, c.id); assertEquals(200, c.calories); assertEquals(Meal.LUNCH, f.meal)
+    }
+
+    @Test fun moveToAnotherDayRemovesItFromTheFirst() {
+        val plan = T.plan(); val today = plan.ensureDay(T.today)
+        val f = FoodLog(name = "Oats", calories = 150, proteinGrams = 5, meal = Meal.BREAKFAST, createdAt = T.now).also { today.foods.add(it) }
+        plan.transferFoods(T.today, setOf(f.id), T.today.plusDays(1), Meal.BREAKFAST, copy = false, tc = T.tc)
+        assertTrue(plan.dayLog(T.today)!!.foods.isEmpty())
+        assertEquals(f.id, plan.dayLog(T.today.plusDays(1))!!.foods.single().id)
+    }
+}
