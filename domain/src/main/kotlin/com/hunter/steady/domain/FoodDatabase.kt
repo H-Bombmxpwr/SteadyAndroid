@@ -55,10 +55,11 @@ data class FoodItem(
         else (portionGrams?.let { Portions.Serving(portionDescription?.substringBefore('(')?.trim()?.ifEmpty { null } ?: "serving", it, gramsPerCup) }
             ?: Portions.parseServing(portionDescription))?.let { s -> if (s.gramsPerCup == null && gramsPerCup != null) s.copy(gramsPerCup = gramsPerCup) else s }
 
-    fun toLog(grams: Double, meal: Meal?, source: String, now: java.time.Instant) = FoodLog(
+    fun toLog(grams: Double, meal: Meal?, source: String, now: java.time.Instant, unit: Portions.LoggedUnit? = null) = FoodLog(
         name = name, calories = calories(grams), proteinGrams = protein(grams), grams = if (servingOnly) null else grams, source = this.source ?: source,
         density = density?.raw ?: if (servingOnly) null else FoodDensity.of(calories(grams), grams)?.raw, meal = meal, createdAt = now,
-        partialNutrition = partial || proteinUnknown, facts = facts(grams))
+        partialNutrition = partial || proteinUnknown, facts = facts(grams),
+        portionUnit = unit?.label.takeIf { !servingOnly }, portionUnitGrams = unit?.grams.takeIf { !servingOnly })
 
     companion object {
         /** Re-log a past entry: its portion becomes "1 serving" (as last logged), still adjustable by weight when it had one. */
@@ -68,7 +69,10 @@ data class FoodItem(
             val k = 100.0 / basis
             return FoodItem(name = log.name, kcal100 = log.calories * k, protein100 = log.proteinGrams * k, fat100 = log.facts.fatGrams * k,
                 carbs100 = log.facts.carbsGrams * k, portionDescription = if (g != null) "serving (as last logged, ${formatSwiftNumber(Math.round(g * 10) / 10.0)} g)" else "serving (as last logged)",
-                portionGrams = g, facts100 = log.facts.scaled(k), servingOnly = g == null, partialOverride = log.partialNutrition, source = log.source)
+                portionGrams = g, facts100 = log.facts.scaled(k), servingOnly = g == null, partialOverride = log.partialNutrition, source = log.source,
+                // Logged in cups/tbsp/ml last time → cups stay on offer when re-logging.
+                gramsPerCup = log.portionUnitGrams?.let { per -> when (log.portionUnit) {
+                    PortionUnit.CUP.short -> per; PortionUnit.TBSP.short -> per * 16; PortionUnit.ML.short -> per * Portions.ML_PER_CUP; else -> null } })
         }
     }
 }

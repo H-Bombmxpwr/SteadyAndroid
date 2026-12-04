@@ -20,7 +20,8 @@ class GraphMapperTest {
         p.updateFoodPlanning { it.copy(allergies = listOf("Peanuts"), householdPortions = 1.0) }
         val d = p.ensureDay(today); d.weight = 199.2; d.waterOunces = 40; d.takenSupplements.add("D3"); d.skippedMealsRaw.add("lunch"); d.bigMealRaw = "dinner"
         d.foods.add(FoodLog(name = "Eggs", calories = 140, proteinGrams = 12, grams = 100.0, meal = Meal.BREAKFAST, createdAt = now, eatenAt = now.minusSeconds(3600),
-            planningOpID = "op-1", partialNutrition = true, facts = NutritionFacts(carbsGrams = 1.0, fatGrams = 10.0, ironMg = 1.8)))
+            planningOpID = "op-1", partialNutrition = true, facts = NutritionFacts(carbsGrams = 1.0, fatGrams = 10.0, ironMg = 1.8),
+            portionUnit = "cup", portionUnitGrams = 180.0))
         val w = WorkoutLog(name = "Lift", minutes = 50, category = WorkoutCategory.STRENGTH, intensity = WorkoutIntensity.HARD, startHour = 7, startMinute = 15, createdAt = now, healthKitID = "hc-9", scheduledKey = "lift|7:0|50")
         w.sets.add(SetLog(exerciseName = "Barbell Squat", setIndex = 0, reps = 5, weightLbs = 225.0, createdAt = now)); d.workouts.add(w)
         d.photos.add(PhotoEntry(filename = "a.jpg", createdAt = now))
@@ -68,5 +69,22 @@ class GraphMapperTest {
         assertNull(g.plan!!.labs.single().ldl)
         assertEquals(listOf("Peanuts"), g.plan!!.foodPlanning.allergies)
         assertEquals(500, g.assignments.single().perServing.calories); assertEquals(1.0, g.assignments.single().householdPortions, 0.0)
+    }
+
+    @Test fun portionUnitSurvivesRoundTrip() {
+        val f = GraphMapper.toGraph(GraphMapper.toRows(fullGraph()) { 1L }).plan!!.days.single().foods.single()
+        assertEquals("cup", f.portionUnit); assertEquals(180.0, f.portionUnitGrams!!, 0.0)
+    }
+
+    /** Schema v2 added two nullable columns; a v1 backup (no such keys) must decode and re-encode byte-for-byte, or its checksum fails. */
+    @Test fun v1BackupFoodRowsKeepTheirChecksum() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val v1 = """{"id":"f","dayId":"d","name":"Eggs","calories":140,"proteinGrams":12,"grams":100.0,"source":"custom","density":null,"mealRaw":"breakfast",""" +
+            """"favorite":false,"createdAt":0,"eatenAt":null,"planningOpID":null,"partialNutrition":false,"carbsGrams":1.0,"fatGrams":10.0,""" +
+            """"saturatedFatGrams":0.0,"transFatGrams":0.0,"cholesterolMg":0.0,"sodiumMg":0.0,"fiberGrams":0.0,"sugarGrams":0.0,""" +
+            """"addedSugarGrams":0.0,"potassiumMg":0.0,"calciumMg":0.0,"ironMg":0.0}"""
+        val row = json.decodeFromString(com.hunter.steady.data.db.FoodLogEntity.serializer(), v1)
+        assertNull(row.portionUnit)
+        assertEquals(v1, json.encodeToString(com.hunter.steady.data.db.FoodLogEntity.serializer(), row))
     }
 }

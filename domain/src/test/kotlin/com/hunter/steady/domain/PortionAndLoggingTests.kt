@@ -139,4 +139,22 @@ class TransferFoodsTests {
         assertTrue(plan.dayLog(T.today)!!.foods.isEmpty())
         assertEquals(f.id, plan.dayLog(T.today.plusDays(1))!!.foods.single().id)
     }
+
+    @Test fun loggedUnitIsStoredAndReadBackAsAmount() {
+        val item = FoodItem("Uncooked jasmine rice", kcal100 = 355.0, protein100 = 7.0, fat100 = 0.0, carbs100 = 80.0, portionDescription = "1/4 cup (45 g)")
+        val unit = Portions.loggedUnit(PortionUnit.CUP, item.serving)!!
+        assertEquals("cup", unit.label); assertEquals(180.0, unit.grams, 1e-9)
+        val log = item.toLog(Portions.grams(1.0 / 3, PortionUnit.CUP, item.serving)!!, Meal.DINNER, "off", java.time.Instant.EPOCH, unit)
+        assertEquals(1.0 / 3, log.portionAmount!!, 1e-9)                // shows as ⅓ cup, not 60 g
+        assertNull(Portions.loggedUnit(PortionUnit.GRAM, item.serving))   // grams is the default, nothing stored
+        assertEquals("cup", log.copyLog().portionUnit)                    // re-log keeps the unit
+        // Re-logging from that entry still offers cups.
+        assertTrue(PortionUnit.CUP in Portions.units(FoodItem.from(log).serving, false))
+    }
+
+    @Test fun servingOnlyFoodsStoreNoUnit() {
+        val item = FoodItem("Quick bowl", kcal100 = 500.0, protein100 = 20.0, fat100 = 10.0, carbs100 = 60.0, servingOnly = true)
+        val log = item.toLog(100.0, null, "custom", java.time.Instant.EPOCH, Portions.loggedUnit(PortionUnit.SERVING, item.serving))
+        assertNull(log.grams); assertNull(log.portionUnit); assertNull(log.portionAmount)
+    }
 }

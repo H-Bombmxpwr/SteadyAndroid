@@ -69,9 +69,14 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
     val title = if (date == vm.today) "Add food" else "Add food · " + date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
     Scaffold(topBar = { BackTopBar(title, close) { TextButton(onClick = close) { Text("Done", fontWeight = FontWeight.Bold) } } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
-            Text("Meal", style = MaterialTheme.typography.labelLarge)
-            ChoiceChips(Meal.entries, meal, { it.label }) { meal = it }
-            MealSoFar(plan.dayLog(date)?.foods(meal).orEmpty(), meal, added)
+            // While the keyboard is up, the meal picker and running total step aside so the field you're typing in
+            // (search, amount…) stays on screen instead of being squeezed out under the keyboard.
+            @OptIn(ExperimentalLayoutApi::class) val typing = WindowInsets.isImeVisible
+            if (!typing) {
+                Text("Meal", style = MaterialTheme.typography.labelLarge)
+                ChoiceChips(Meal.entries, meal, { it.label }) { meal = it }
+                MealSoFar(plan.dayLog(date)?.foods(meal).orEmpty(), meal, added)
+            }
             Spacer(Modifier.height(8.dp))
             val r = review
             if (r != null) {
@@ -85,9 +90,9 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
             Spacer(Modifier.height(8.dp))
             val onItems: (List<MealItem>, String?, Boolean?) -> Unit = { items, note, grounded -> review = items; reviewNote = note; reviewGrounded = grounded }
             key(path, resetKey) { when (path) {
-                FoodPath.SEARCH -> SearchPath(vm, g, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams ->
-                    log(listOf(item.toLog(grams, meal, "off", vm.tc.now()))) }
-                FoodPath.SCAN -> BarcodePath(vm) { item, grams -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now()))) }
+                FoodPath.SEARCH -> SearchPath(vm, g, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams, unit ->
+                    log(listOf(item.toLog(grams, meal, "off", vm.tc.now(), unit))) }
+                FoodPath.SCAN -> BarcodePath(vm) { item, grams, unit -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now(), unit))) }
                 FoodPath.DESCRIBE -> DescribePath(vm, onItems)
                 FoodPath.PHOTO -> PhotoPath(vm, onItems)
                 FoodPath.RECIPE -> RecipePath(vm, g, onItems)
@@ -166,7 +171,7 @@ private fun ReviewItems(items: List<MealItem>, note: String?, grounded: Boolean?
 }
 
 @Composable
-private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double) -> Unit) {
+private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
     val plan = g.plan!!
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<FoodItem>>(emptyList()) }
@@ -182,7 +187,7 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> U
         loading = false
     }
     val p = picked
-    if (p != null) { PortionPicker(p, onCancel = { picked = null }) { grams -> onLog(p, grams) }; return }
+    if (p != null) { PortionPicker(p, onCancel = { picked = null }) { grams, unit -> onLog(p, grams, unit) }; return }
 
     // Your own foods first: custom foods, favorites, and the last 30 days of logs (newest first, one per name).
     val myFoods = MyFoods.all(g)
@@ -256,7 +261,7 @@ fun fmtAmount(v: Double): String {
     return when {
         frac < 0.01 -> whole.toString()
         glyph != null -> (if (whole > 0) "$whole" else "") + glyph
-        else -> fmt(v, 2)
+        else -> numberText(v) // 0.8, not 0.80
     }
 }
 
@@ -265,7 +270,7 @@ fun fmtAmount(v: Double): String {
  * you used last time for this food (meat in oz, rice in cups…). Switching units converts the amount. Always logs grams.
  */
 @Composable
-fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (Double) -> Unit) {
+fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (grams: Double, unit: Portions.LoggedUnit?) -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onCancel)
     val ctx = LocalContext.current
     val memory = remember { UnitMemory(ctx) }
@@ -273,7 +278,8 @@ fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (Double) -> Unit)
     val units = remember(item) { Portions.units(serving, item.servingOnly) }
     var unit by remember(item) { mutableStateOf(Portions.defaultUnit(item.name, units, memory.get(item.name))) }
     var amount by remember(item) { mutableStateOf<Double?>(Portions.defaultAmount(unit)) }
-    SteadyCard {
+    // Scrolls on its own so the Amount field can always be brought into view above the keyboard.
+    SteadyCard(Modifier.verticalScroll(rememberScrollState())) {
         Text(item.name, fontWeight = FontWeight.Bold)
         val sg = serving?.grams
         if (sg != null && !item.servingOnly) Dim("1 serving = ${item.portionDescription ?: "${fmt(sg, 0)} g"}")
@@ -290,7 +296,7 @@ fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (Double) -> Unit)
         if (item.proteinUnknown) Dim("This product doesn't list protein — it's logged as unknown, not zero.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onCancel, Modifier.weight(1f)) { Text("Back") }
-            Button(onClick = { memory.set(item.name, unit); onLog(g) }, Modifier.weight(1f), enabled = g > 0) { Text("Log") }
+            Button(onClick = { memory.set(item.name, unit); onLog(g, Portions.loggedUnit(unit, serving)) }, Modifier.weight(1f), enabled = g > 0) { Text("Log") }
         }
     }
 }
@@ -451,7 +457,7 @@ private fun SavedMealPortion(sm: SavedMeal, onBack: () -> Unit, onLog: (Double) 
     androidx.activity.compose.BackHandler(onBack = onBack)
     val batch = sm.servings > 1
     var amount by remember(sm.id) { mutableStateOf<Double?>(1.0) }
-    SteadyCard {
+    SteadyCard(Modifier.verticalScroll(rememberScrollState())) {
         Text(sm.name, fontWeight = FontWeight.Bold); Dim(sm.servingSummary)
         Text(if (batch) "Servings you ate" else "How much of it did you eat?")
         val chips = if (batch) listOf(0.5, 1.0, 1.5, 2.0, 3.0) else listOf(0.25, 1.0 / 3, 0.5, 2.0 / 3, 0.75, 1.0, 1.5, 2.0)

@@ -128,6 +128,21 @@ object Portions {
         PortionUnit.ML -> listOf(100.0, 250.0, 330.0, 500.0)
     }
 
+    /** A portion's unit as stored on a FoodLog: its label and the grams in one of it. Null for grams (the default). */
+    data class LoggedUnit(val label: String, val grams: Double)
+
+    fun loggedUnit(unit: PortionUnit, serving: Serving?): LoggedUnit? {
+        if (unit == PortionUnit.GRAM) return null
+        val per = grams(1.0, unit, serving)?.takeIf { it > 0 } ?: return null
+        return LoggedUnit(unitLabel(unit, serving), per)
+    }
+
+    /** Quick-amount chips for a stored unit label ("cup" → ¼ ⅓ ½…, "oz" → 2 3 4…, anything else counts servings). */
+    fun quickAmounts(label: String): List<Double> = quickAmounts(when (label) {
+        PortionUnit.GRAM.short -> PortionUnit.GRAM; PortionUnit.OUNCE.short -> PortionUnit.OUNCE; PortionUnit.CUP.short -> PortionUnit.CUP
+        PortionUnit.TBSP.short -> PortionUnit.TBSP; PortionUnit.ML.short -> PortionUnit.ML; else -> PortionUnit.SERVING
+    })
+
     /** "tortilla" when the serving is exactly one countable thing ("1 tortilla"); "serving" otherwise. */
     fun unitLabel(unit: PortionUnit, serving: Serving?): String {
         if (unit != PortionUnit.SERVING) return unit.short

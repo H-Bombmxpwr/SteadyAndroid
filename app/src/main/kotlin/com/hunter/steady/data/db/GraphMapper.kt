@@ -64,7 +64,8 @@ object GraphMapper {
                 val x = f.facts
                 FoodLogEntity(f.id, d.id, f.name, f.calories, f.proteinGrams, f.grams, f.source, f.density, f.meal?.raw ?: "", f.favorite,
                     ms(f.createdAt), ms(f.eatenAt), f.planningOpID, f.partialNutrition, x.carbsGrams, x.fatGrams, x.saturatedFatGrams,
-                    x.transFatGrams, x.cholesterolMg, x.sodiumMg, x.fiberGrams, x.sugarGrams, x.addedSugarGrams, x.potassiumMg, x.calciumMg, x.ironMg)
+                    x.transFatGrams, x.cholesterolMg, x.sodiumMg, x.fiberGrams, x.sugarGrams, x.addedSugarGrams, x.potassiumMg, x.calciumMg, x.ironMg,
+                    f.portionUnit, f.portionUnitGrams)
             } },
             photos = days.flatMap { d -> d.photos.map { PhotoEntity(it.id, d.id, it.filename, ms(it.createdAt)) } },
             presets = p?.presets.orEmpty().map { PresetEntity(it.id, pid, it.name, it.defaultMinutes, it.outdoor, it.category.raw, it.notes, ms(it.createdAt)) },
@@ -167,7 +168,8 @@ object GraphMapper {
                     log.foods.add(FoodLog(f.id, f.name, f.calories, f.proteinGrams, f.grams, f.source, f.density, Meal.from(f.mealRaw), f.favorite,
                         inst(f.createdAt), inst(f.eatenAt), f.planningOpID, f.partialNutrition,
                         NutritionFacts(f.carbsGrams, f.fatGrams, f.saturatedFatGrams, f.transFatGrams, f.cholesterolMg, f.sodiumMg,
-                            f.fiberGrams, f.sugarGrams, f.addedSugarGrams, f.potassiumMg, f.calciumMg, f.ironMg)))
+                            f.fiberGrams, f.sugarGrams, f.addedSugarGrams, f.potassiumMg, f.calciumMg, f.ironMg),
+                        f.portionUnit, f.portionUnitGrams))
                 }
                 photosBy[d.id].orEmpty().forEach { log.photos.add(PhotoEntry(it.id, it.filename, inst(it.createdAt))) }
                 p.days.add(log)

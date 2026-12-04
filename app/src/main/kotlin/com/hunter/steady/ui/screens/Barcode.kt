@@ -29,6 +29,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.hunter.steady.domain.FoodItem
+import com.hunter.steady.domain.Portions
 import com.hunter.steady.platform.OpenFoodFacts
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.Dim
@@ -41,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * throttles analysis (latest frame only), and suppresses repeats of the same code.
  */
 @Composable
-fun BarcodePath(vm: AppViewModel, onLog: (FoodItem, Double) -> Unit) {
+fun BarcodePath(vm: AppViewModel, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
@@ -55,7 +56,7 @@ fun BarcodePath(vm: AppViewModel, onLog: (FoodItem, Double) -> Unit) {
         status = try { OpenFoodFacts.lookup(c)?.let { item = it; null } ?: "No product found for $c. Try search or Custom." } catch (e: Exception) { e.message }
     }
     val found = item
-    if (found != null) { PortionPicker(found, onCancel = { item = null; code = null }) { onLog(found, it) }; return }
+    if (found != null) { PortionPicker(found, onCancel = { item = null; code = null }) { grams, unit -> onLog(found, grams, unit) }; return }
     if (!granted) {
         EmptyState("Camera access needed to scan", "Steady uses the camera only while this screen is open. You can also type the barcode number.", "Allow camera" to { ask.launch(Manifest.permission.CAMERA) })
     } else {

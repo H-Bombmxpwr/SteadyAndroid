@@ -63,6 +63,11 @@ data class FoodLogEntity(
     val carbsGrams: Double, val fatGrams: Double, val saturatedFatGrams: Double, val transFatGrams: Double,
     val cholesterolMg: Double, val sodiumMg: Double, val fiberGrams: Double, val sugarGrams: Double,
     val addedSugarGrams: Double, val potassiumMg: Double, val calciumMg: Double, val ironMg: Double,
+    // Added in schema v2. Left out of backup JSON while null, so v1 backups keep their checksum and still import.
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val portionUnit: String? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val portionUnitGrams: Double? = null,
 )
 
 @Entity(tableName = "photo_entry",

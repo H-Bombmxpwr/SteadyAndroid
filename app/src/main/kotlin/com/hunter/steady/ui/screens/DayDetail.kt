@@ -133,6 +133,11 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
     var confirmDelete by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = selecting) { selected.clear() }
     fun toggle(f: FoodLog) { if (f.id in selected) selected.remove(f.id) else selected.add(f.id) }
+    /** Select every food in a meal, or clear them all when they're already all selected. */
+    fun toggleAll(foods: List<FoodLog>) {
+        if (foods.all { it.id in selected }) selected.removeAll(foods.map { it.id }.toSet())
+        else foods.forEach { if (it.id !in selected) selected.add(it.id) }
+    }
     var transfer by remember { mutableStateOf<Boolean?>(null) } // true = copy, false = move
     transfer?.let { copy ->
         val picked = day.foods.filter { it.id in selected }
@@ -163,7 +168,7 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("${picked.size} selected · ${picked.sumOf { it.calories }} cal", fontWeight = FontWeight.Bold)
-                        Dim("Tap foods to add or remove")
+                        Dim("Tap foods, or a meal name for all of it")
                     }
                     TextButton(onClick = { selected.clear() }) { Text("Cancel") }
                 }
@@ -199,9 +204,17 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                 if (foods.isNotEmpty() || (m != null && m in scheduled)) item {
                     var macrosOpen by rememberSaveable(m?.raw ?: "other") { mutableStateOf(false) }
                     SteadyCard(tint = Tints.meal(m), onClick = { if (!selecting) open(Overlay.AddFood(date, m)) }) {
-                        // The whole header (name → calories) is the tap target for adding to this meal.
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !selecting) { open(Overlay.AddFood(date, m)) },
+                        // The whole header (name → calories) is the tap target: add to this meal, or — while selecting —
+                        // select every food in it (tap again to clear them).
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !selecting || foods.isNotEmpty()) {
+                                if (selecting) toggleAll(foods) else open(Overlay.AddFood(date, m)) },
                             verticalAlignment = Alignment.CenterVertically) {
+                            if (selecting && foods.isNotEmpty()) {
+                                val n = foods.count { it.id in selected }
+                                TriStateCheckbox(when (n) { 0 -> androidx.compose.ui.state.ToggleableState.Off; foods.size -> androidx.compose.ui.state.ToggleableState.On
+                                    else -> androidx.compose.ui.state.ToggleableState.Indeterminate }, onClick = { toggleAll(foods) }, modifier = Modifier.size(32.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
                             Text(m?.label ?: "Other", fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(6.dp))
                             if (!selecting) Icon(Icons.Default.AddCircleOutline, "Add food to ${m?.label ?: "this meal"}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
@@ -358,7 +371,11 @@ private fun NotesRow(vm: AppViewModel, day: DayLog, date: LocalDate) {
     }
 }
 
-/** Edit a logged food in place: name, meal, portion (scales every nutrient), nutrients, eaten time, favorite, delete. */
+/**
+ * Edit a logged food in place. The top of the screen is HOW MUCH YOU ATE, in the unit you logged it in (⅓ cup, 8 oz,
+ * 1 tortilla…), and changing it scales calories, protein and every nutrient with it. Below that, the nutrition for that
+ * amount can still be corrected by hand. Also: name, meal, eaten time, favorite, delete.
+ */
 @Composable
 fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Unit) {
     var name by remember { mutableStateOf(food.name) }
@@ -370,20 +387,50 @@ fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Un
     var minutes by remember { mutableIntStateOf(food.minutesOfDay(vm.tc.zone)) }
     var timeChanged by remember { mutableStateOf(false) }
     var favorite by remember { mutableStateOf(food.favorite) }
+
+    // Units on offer: the one it was logged in, plus grams and ounces whenever the entry has a weight.
+    val hasWeight = (food.grams ?: 0.0) > 0
+    val ounce = Portions.LoggedUnit(PortionUnit.OUNCE.short, Portions.GRAMS_PER_OUNCE)
+    val logged = food.portionUnit?.let { l -> food.portionUnitGrams?.takeIf { it > 0 }?.let { Portions.LoggedUnit(l, it) } }
+    val units: List<Portions.LoggedUnit?> = buildList { if (logged != null && logged.label != ounce.label) add(logged); add(null); add(ounce) }
+    var unit by remember { mutableStateOf(if (logged?.label == ounce.label) ounce else logged) } // null = grams
+    fun gramsPer(u: Portions.LoggedUnit?) = u?.grams ?: 1.0
+    // Entries without a weight (quick estimates, serving-only foods) are edited as a multiple of what was logged.
+    var servingsBasis by remember { mutableStateOf(1.0) }
+    var amount by remember { mutableStateOf<Double?>(if (hasWeight) food.grams!! / gramsPer(unit) else 1.0) }
+
+    fun scale(f: Double) { cal = cal?.let { it * f }; protein = protein?.let { it * f }; facts = facts.scaled(f) }
+    fun changeAmount(a: Double?) {
+        amount = a
+        if (a == null || a <= 0) return // half-typed or cleared: keep the last good numbers
+        if (hasWeight) { val old = grams ?: return; val new = a * gramsPer(unit); if (old > 0) scale(new / old); grams = new }
+        else { scale(a / servingsBasis); servingsBasis = a }
+    }
+
     Scaffold(topBar = { BackTopBar("Edit food", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }) }
             item { ChoiceChips(Meal.entries, meal, { it.label }) { meal = it } }
             item {
-                Text("Portion"); Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(0.5, 0.75, 1.25, 1.5, 2.0).forEach { f -> OutlinedButton(onClick = {
-                        cal = cal?.let { it * f }; protein = protein?.let { it * f }; grams = grams?.let { it * f }; facts = facts.scaled(f)
-                    }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("×${fmt(f, 2)}") } }
+                SectionHeader("How much you ate", Icons.Default.Scale)
+                if (hasWeight) {
+                    ChoiceChips(units, unit, { it?.label ?: PortionUnit.GRAM.short }) { u ->
+                        if (u != unit) { unit = u; amount = (grams ?: 0.0) / gramsPer(u) }
+                    }
+                    NumberField("Amount", amount, ::changeAmount, suffix = unit?.label ?: PortionUnit.GRAM.short)
+                    ChoiceChips(Portions.quickAmounts(unit?.label ?: PortionUnit.GRAM.short), amount, { fmtAmount(it) }) { changeAmount(it) }
+                    if (unit != null) Dim("= ${fmt(grams ?: 0.0, 0)} g")
+                } else {
+                    NumberField("Servings (1 = as logged)", amount, ::changeAmount)
+                    ChoiceChips(listOf(0.5, 1.0, 1.5, 2.0, 3.0), amount, { "${fmtAmount(it)}×" }) { changeAmount(it) }
                 }
+            }
+            item {
+                SectionHeader("Nutrition for this amount", Icons.Default.Restaurant)
+                Dim("Follows the amount above. Edit a number only to correct it.")
             }
             item { NumberField("Calories", cal, { cal = it }, decimals = false) }
             item { NumberField("Protein", protein, { protein = it }, suffix = "g") }
-            item { NumberField("Portion", grams, { grams = it }, suffix = "g") }
             item { NumberField("Carbs", facts.carbsGrams, { facts = facts.copy(carbsGrams = it ?: 0.0) }, suffix = "g") }
             item { NumberField("Fat", facts.fatGrams, { facts = facts.copy(fatGrams = it ?: 0.0) }, suffix = "g") }
             item { NumberField("Saturated fat", facts.saturatedFatGrams, { facts = facts.copy(saturatedFatGrams = it ?: 0.0) }, suffix = "g") }
@@ -407,7 +454,8 @@ fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Un
                         vm.mutatePlan { p, _ ->
                             val f = p.dayLog(date)?.foods?.firstOrNull { it.id == food.id } ?: return@mutatePlan
                             f.name = name.trim().ifEmpty { f.name }; f.meal = meal; f.calories = (cal ?: 0.0).roundToIntSwift(); f.proteinGrams = (protein ?: 0.0).roundToIntSwift()
-                            f.grams = grams; f.facts = facts; f.favorite = favorite; f.density = FoodDensity.of(f.calories, f.grams)?.raw ?: f.density
+                            f.grams = grams; f.facts = facts
+                            if (hasWeight) { f.portionUnit = unit?.label; f.portionUnitGrams = unit?.grams }; f.favorite = favorite; f.density = FoodDensity.of(f.calories, f.grams)?.raw ?: f.density
                             if (timeChanged) f.setEatenTime(minutes, date, vm.tc)
                         }; close()
                     }, Modifier.weight(1f)) { Text("Save") }
@@ -417,10 +465,19 @@ fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Un
     }
 }
 
-/** "100 g", or "3.5 oz" for foods you log in ounces; null when the entry has no weight (e.g. a quick estimate). */
+/** "⅓ cup", "8 oz", "2 tortillas" in the unit it was logged in, else "100 g"; null when the entry has no weight (e.g. a quick estimate). */
 private fun amountText(f: FoodLog, units: UnitMemory): String? {
     val g = f.grams?.takeIf { it > 0 } ?: return null
+    val unit = f.portionUnit
+    f.portionAmount?.let { a -> if (unit != null) return unitText(a, unit) }
+    // Logged before units were stored: ounces if that's how you log this food, else grams.
     return if (units.get(f.name) == PortionUnit.OUNCE) "${fmt(g / Portions.GRAMS_PER_OUNCE, 1)} oz" else "${fmt(Math.round(g).toDouble(), 0)} g"
+}
+
+/** "½ cup", "1½ cups", "2 tortillas", "8 oz" — plural for countable words, never for abbreviations. */
+fun unitText(amount: Double, label: String): String {
+    val plural = amount > 1.01 && label !in setOf("g", "oz", "ml", "tbsp", "tsp") && !label.endsWith("s") && ' ' !in label
+    return "${fmtAmount(amount)} $label${if (plural) "s" else ""}"
 }
 
 /** Pick where selected foods go: a meal (required) and a day (this one by default; ‹ › to change). */

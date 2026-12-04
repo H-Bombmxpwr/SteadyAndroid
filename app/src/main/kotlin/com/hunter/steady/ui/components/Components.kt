@@ -100,10 +100,21 @@ fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Uni
 /** Numeric text field that keeps the user's typing (empty stays empty — unknown is not zero). */
 @Composable
 fun NumberField(label: String, value: Double?, onChange: (Double?) -> Unit, modifier: Modifier = Modifier, suffix: String? = null, decimals: Boolean = true) {
-    var text by remember(value) { mutableStateOf(value?.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() } ?: "") }
-    OutlinedTextField(text, { t -> text = t; onChange(t.replace(',', '.').toDoubleOrNull()) }, modifier.fillMaxWidth(), label = { Text(label) },
+    // What you're typing stays as typed ("0.", "1.50") while it means the current value; a value set from outside
+    // (a chip, ×2, a unit switch) replaces it, rounded so floating-point noise like 59.400000000000006 never shows.
+    var text by remember { mutableStateOf(numberText(value, decimals)) }
+    fun parse(t: String) = t.replace(',', '.').toDoubleOrNull()
+    val shown = if (parse(text) == value) text else numberText(value, decimals)
+    OutlinedTextField(shown, { t -> text = t; onChange(parse(t)) }, modifier.fillMaxWidth(), label = { Text(label) },
         singleLine = true, suffix = suffix?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = if (decimals) KeyboardType.Decimal else KeyboardType.Number))
+}
+
+/** 59.400000000000006 → "59.4", 0.3333 → "0.33", 12.0 → "12"; whole numbers only when [decimals] is false. */
+fun numberText(value: Double?, decimals: Boolean = true): String {
+    val v = value ?: return ""
+    if (!decimals) return Math.round(v).toString()
+    return java.math.BigDecimal(v).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }
 
 @Composable

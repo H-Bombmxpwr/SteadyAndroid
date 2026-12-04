@@ -139,7 +139,19 @@ class FoodLog(
     var planningOpID: String? = null,
     var partialNutrition: Boolean = false,
     var facts: NutritionFacts = NutritionFacts(),
+    /**
+     * The unit the portion was entered in ("cup", "oz", "tortilla"…) and how many grams ONE of it weighs, so the day
+     * view shows "⅓ cup" and the editor reopens in cups. Null = grams (or no weight at all). [grams] stays the truth.
+     */
+    var portionUnit: String? = null,
+    var portionUnitGrams: Double? = null,
 ) {
+    /** Amount eaten in [portionUnit], when the log has both a weight and a unit. */
+    val portionAmount: Double? get() {
+        val g = grams?.takeIf { it > 0 } ?: return null
+        val per = portionUnitGrams?.takeIf { it > 0 && portionUnit != null } ?: return null
+        return g / per
+    }
     val occurredAt: Instant get() = eatenAt ?: createdAt
     val timeWasAdjusted get() = eatenAt != null
     fun minutesOfDay(zone: ZoneId): Int {
@@ -150,7 +162,7 @@ class FoodLog(
         eatenAt = tc.at(day, minutesOfDay)
     }
     fun copyLog(id: String = newId()) = FoodLog(id, name, calories, proteinGrams, grams, source, density, meal,
-        favorite, createdAt, eatenAt, planningOpID, partialNutrition, facts.copy())
+        favorite, createdAt, eatenAt, planningOpID, partialNutrition, facts.copy(), portionUnit, portionUnitGrams)
 }
 
 class SetLog(
