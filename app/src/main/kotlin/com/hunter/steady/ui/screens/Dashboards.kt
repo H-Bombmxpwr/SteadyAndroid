@@ -43,7 +43,7 @@ fun DashboardScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { DashboardTopBar("Today", open) }
         item { KeySetupCard(vm) }
-        item { WeightCard(vm, g) }
+        item { WeightCard(vm, g, open) }
         item { BudgetCard(vm, g, t, day, open) }
         item { GoalRingsCard(vm, g, t, day, open) }
         item { QuickActions(vm, g, open) }
@@ -96,7 +96,7 @@ fun AthleteDashboardScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> 
         item { StreakCard(plan, t, tc) }
         if (profile.showsGeneralHealth) item { HealthMetricsCard(vm, g, day) }
         if (profile.cycleTracking) item { CycleCard(vm, g, open) }
-        item { WeightCard(vm, g) }
+        item { WeightCard(vm, g, open) }
     }
 }
 
@@ -115,13 +115,13 @@ fun GeneralHealthDashboardScreen(vm: AppViewModel, g: SteadyGraph, open: (Overla
         item { QuickActions(vm, g, open) }
         if (vm.settings.value.fastingEnabled) item { FastingCard(vm, plan) }
         if (profile.cycleTracking) item { CycleCard(vm, g, open) }
-        item { WeightCard(vm, g) }
+        item { WeightCard(vm, g, open) }
         item { StreakCard(plan, t, tc) }
     }
 }
 
 @Composable
-fun WeightCard(vm: AppViewModel, g: SteadyGraph) {
+fun WeightCard(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit = {}) {
     val plan = g.plan!!; val profile = g.profile!!; val s by vm.settings.collectAsState()
     val unlocked by vm.lock.unlocked.collectAsState()
     var revealed by remember { mutableStateOf(false) }
@@ -131,7 +131,7 @@ fun WeightCard(vm: AppViewModel, g: SteadyGraph) {
     val activity = LocalActivity.current
     val trend = CalorieEngine.trendWeight(plan)
     SteadyCard(tint = Tints.weight) {
-        SectionHeader("Weight", Icons.Default.MonitorWeight, Tints.weight)
+        SectionHeader("Weight", Icons.Default.MonitorWeight, Tints.weight, trailing = { TextButton(onClick = { open(Overlay.WeightHistory) }) { Text("History") } })
         if (hidden) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("•••", fontSize = 32.sp, modifier = Modifier.weight(1f))
@@ -141,7 +141,7 @@ fun WeightCard(vm: AppViewModel, g: SteadyGraph) {
                 }) { Text("Reveal") }
             }
         } else {
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.clickable { open(Overlay.WeightHistory) }, verticalAlignment = Alignment.Bottom) {
                 Text("${fmt(trend)} lb", fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(8.dp)); Dim("trend · last ${fmt(plan.currentWeight)} lb")
             }

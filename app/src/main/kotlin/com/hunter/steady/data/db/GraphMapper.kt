@@ -73,7 +73,7 @@ object GraphMapper {
                 PresetExerciseEntity(it.id, pr.id, it.name, it.orderIndex, it.sets, it.reps, it.weightLbs, it.incrementLbs,
                     it.repRangeLow, it.repRangeHigh, it.dropToBottomOnIncrease)
             } },
-            sets = workouts.flatMap { (_, w) -> w.sets.map { SetLogEntity(it.id, w.id, it.exerciseName, it.setIndex, it.reps, it.weightLbs, ms(it.createdAt)) } },
+            sets = workouts.flatMap { (_, w) -> w.sets.map { SetLogEntity(it.id, w.id, it.exerciseName, it.setIndex, it.reps, it.weightLbs, ms(it.createdAt), it.type.raw.takeIf { r -> r != SetType.NORMAL.raw }) } },
             schedule = p?.schedule.orEmpty().map {
                 ScheduleEntryEntity(it.id, pid, it.weekday, it.name, it.minutes, it.hour, it.minute, it.calendarEventID, it.category.raw, it.intensity.raw)
             },
@@ -161,7 +161,7 @@ object GraphMapper {
                 workoutsBy[d.id].orEmpty().forEach { w ->
                     val wl = WorkoutLog(w.id, w.name, w.minutes, w.outdoor, WorkoutCategory.from(w.categoryRaw), WorkoutIntensity.from(w.intensityRaw),
                         w.startHour, w.startMinute, inst(w.createdAt), w.healthKitID, w.scheduledKey)
-                    setsBy[w.id].orEmpty().forEach { s -> wl.sets.add(SetLog(s.id, s.exerciseName, s.setIndex, s.reps, s.weightLbs, inst(s.createdAt))) }
+                    setsBy[w.id].orEmpty().forEach { s -> wl.sets.add(SetLog(s.id, s.exerciseName, s.setIndex, s.reps, s.weightLbs, inst(s.createdAt), SetType.from(s.setType))) }
                     log.workouts.add(wl)
                 }
                 foodsBy[d.id].orEmpty().forEach { f ->

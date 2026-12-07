@@ -49,10 +49,11 @@ interface RowDao<T> {
 }
 
 @Database(
-    version = 2,
+    version = 3,
     exportSchema = true,
     // v2: food_log.portionUnit / portionUnitGrams (nullable, so existing rows need no backfill).
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2)],
+    // v3: set_log.setType (nullable — null is a normal working set).
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3)],
     entities = [
         ProfileEntity::class, PlanEntity::class, DayLogEntity::class, WorkoutLogEntity::class, FoodLogEntity::class,
         PhotoEntity::class, PresetEntity::class, PresetExerciseEntity::class, SetLogEntity::class, ScheduleEntryEntity::class,

@@ -75,6 +75,7 @@ sealed class Overlay {
     data class LogWorkout(val date: java.time.LocalDate, val editId: String? = null) : Overlay()
     object Settings : Overlay()
     object Photos : Overlay()
+    object WeightHistory : Overlay()
     object Friends : Overlay()
     object Cycle : Overlay()
     object Planning : Overlay()
@@ -126,6 +127,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
             is Overlay.LogWorkout -> LogWorkoutScreen(vm, g, current.date, current.editId, close)
             Overlay.Settings -> SettingsScreen(vm, g, open, close)
             Overlay.Photos -> PhotosScreen(vm, g, close)
+            Overlay.WeightHistory -> WeightHistoryScreen(vm, g, close)
             Overlay.Friends -> FriendsScreen(vm, g, close)
             Overlay.Cycle -> CycleScreen(vm, g, close)
             Overlay.Planning -> PlanningScreen(vm, g, close)
@@ -152,7 +154,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
                     AppMode.GENERAL_HEALTH -> GeneralHealthDashboardScreen(vm, g, open)
                 }
                 Tab.DAY_PLAN -> DayPlanScreen(vm, g, open)
-                Tab.STATS -> StatsScreen(vm, g)
+                Tab.STATS -> StatsScreen(vm, g, open)
                 Tab.CALENDAR -> CalendarScreen(vm, g, open)
                 Tab.WORKOUTS -> WorkoutsScreen(vm, g, open)
             } }

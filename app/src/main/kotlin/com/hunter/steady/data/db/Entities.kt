@@ -101,6 +101,8 @@ data class PresetExerciseEntity(
 data class SetLogEntity(
     @PrimaryKey val id: String, val workoutId: String, val exerciseName: String, val setIndex: Int, val reps: Int,
     val weightLbs: Double?, val createdAt: Long,
+    /** v3: warm-up / drop / failure. Null on older rows and backups = a normal working set. */
+    val setType: String? = null,
 )
 
 @Entity(tableName = "workout_schedule_entry",

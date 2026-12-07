@@ -165,6 +165,17 @@ class FoodLog(
         favorite, createdAt, eatenAt, planningOpID, partialNutrition, facts.copy(), portionUnit, portionUnitGrams)
 }
 
+/**
+ * What kind of set this was. Warm-ups and drop sets are logged but don't count toward progression ("hit 3×8 at 135")
+ * or a workout's targets; a set to failure is a working set that also records you went all out.
+ */
+enum class SetType(val raw: String, val label: String, val badge: String) {
+    NORMAL("normal", "Working set", ""), WARMUP("warmup", "Warm-up", "W"), DROP("drop", "Drop set", "D"), FAILURE("failure", "To failure", "F");
+    /** Counts toward progression and targets. */
+    val isWorking get() = this == NORMAL || this == FAILURE
+    companion object { fun from(raw: String?) = entries.firstOrNull { it.raw == raw } ?: NORMAL }
+}
+
 class SetLog(
     var id: String = newId(),
     var exerciseName: String,
@@ -172,7 +183,11 @@ class SetLog(
     var reps: Int = 0,
     var weightLbs: Double? = null,
     var createdAt: Instant,
-)
+    var type: SetType = SetType.NORMAL,
+) {
+    fun copy(reps: Int = this.reps, weightLbs: Double? = this.weightLbs, setIndex: Int = this.setIndex, type: SetType = this.type) =
+        SetLog(id, exerciseName, setIndex, reps, weightLbs, createdAt, type)
+}
 
 class WorkoutLog(
     var id: String = newId(),

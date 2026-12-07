@@ -100,15 +100,39 @@ object WorkoutTemplates {
 }
 
 object Progression {
-    data class LoggedSet(val reps: Int, val weight: Double?)
-    data class Session(val date: LocalDate, val sets: List<LoggedSet>)
+    data class LoggedSet(val reps: Int, val weight: Double?, val type: SetType = SetType.NORMAL)
+    data class Session(val date: LocalDate, val sets: List<LoggedSet>) {
+        /** Sets that count toward progression — warm-ups and drop sets don't. */
+        val working get() = sets.filter { it.type.isWorking }
+
+        /**
+         * What you did last time in the same slot, for the "Previous" column: the n-th warm-up lines up with the
+         * n-th warm-up, the n-th working set (normal or to-failure) with the n-th working set, drop sets with drop sets.
+         */
+        fun previous(type: SetType, ordinal: Int): LoggedSet? = sets.filter { slot(it.type) == slot(type) }.getOrNull(ordinal)
+
+        companion object { fun slot(t: SetType) = if (t.isWorking) SetType.NORMAL else t }
+    }
+
+    /** [ordinal] of each set within its slot (see [Session.previous]), in order. */
+    fun ordinals(types: List<SetType>): List<Int> {
+        val seen = mutableMapOf<SetType, Int>()
+        return types.map { t -> val k = Session.slot(t); val n = seen.getOrDefault(k, 0); seen[k] = n + 1; n }
+    }
+
+    /** Label for a set row: "W", "D", "F", or the working-set number (warm-ups and drop sets don't take a number). */
+    fun setLabels(types: List<SetType>): List<String> {
+        var n = 0
+        return types.map { t -> if (t.isWorking) { n += 1; if (t == SetType.FAILURE) "${n}F" else "$n" } else t.badge }
+    }
     sealed class Verdict { object Ready : Verdict(); data class NotYet(val setsHit: Int) : Verdict(); object NoHistory : Verdict() }
     data class Suggestion(val verdict: Verdict, val weight: Double?, val reps: Int, val note: String)
 
-    fun lastSession(name: String, plan: Plan): Session? =
-        plan.days.sortedByDescending { it.date }.asSequence().mapNotNull { d ->
+    /** The most recent day you did [name]; [before] skips that day and later (editing today shouldn't compare today to itself). */
+    fun lastSession(name: String, plan: Plan, before: LocalDate? = null): Session? =
+        plan.days.filter { before == null || it.date < before }.sortedByDescending { it.date }.asSequence().mapNotNull { d ->
             val sets = d.workouts.flatMap { it.sets }.filter { it.exerciseName.equals(name, ignoreCase = true) }
-            if (sets.isEmpty()) null else Session(d.date, sets.sortedBy { it.setIndex }.map { LoggedSet(it.reps, it.weightLbs) })
+            if (sets.isEmpty()) null else Session(d.date, sets.sortedBy { it.setIndex }.map { LoggedSet(it.reps, it.weightLbs, it.type) })
         }.firstOrNull()
 
     fun defaultIncrement(exercise: Exercise?): Double {
@@ -124,7 +148,7 @@ object Progression {
                 dropToBottom: Boolean = true, last: Session?): Suggestion {
         val weighted = (weight ?: 0.0) > 0
         if (last == null) return Suggestion(Verdict.NoHistory, weight, reps, "Log this exercise once to get a suggestion.")
-        val atWeight = last.sets.filter { !weighted || (it.weight ?: 0.0) >= (weight ?: 0.0) }
+        val atWeight = last.working.filter { !weighted || (it.weight ?: 0.0) >= (weight ?: 0.0) }
         val hit = atWeight.count { it.reps >= reps }
         if (range != null && hit >= sets) {
             val counted = atWeight.map { it.reps }.sortedDescending().take(sets)
@@ -152,8 +176,8 @@ object Progression {
         return Suggestion(Verdict.NotYet(hit), weight, reps, "$hit of $sets sets hit $reps reps$at last time — stay here until they all do.")
     }
 
-    fun suggest(ex: PresetExercise, plan: Plan, db: ExerciseDatabase?) = suggest(ex.sets, ex.reps, ex.weightLbs,
-        ex.incrementLbs ?: defaultIncrement(plan.exercise(ex.name, db)), ex.repRange, ex.dropToBottomOnIncrease, lastSession(ex.name, plan))
+    fun suggest(ex: PresetExercise, plan: Plan, db: ExerciseDatabase?, before: LocalDate? = null) = suggest(ex.sets, ex.reps, ex.weightLbs,
+        ex.incrementLbs ?: defaultIncrement(plan.exercise(ex.name, db)), ex.repRange, ex.dropToBottomOnIncrease, lastSession(ex.name, plan, before))
 
     /** `LevelUpView.nextName(after:existing:)` */
     fun nextName(after: String, existing: Set<String>): String {
@@ -228,12 +252,16 @@ object WidgetLayout {
  */
 object WorkoutLogging {
     /** Sets for today: the progression suggestion when it says "ready", the workout's targets otherwise. */
-    fun plannedSets(preset: WorkoutPreset, plan: Plan, db: ExerciseDatabase?, now: java.time.Instant): List<SetLog> =
+    fun plannedSets(preset: WorkoutPreset, plan: Plan, db: ExerciseDatabase?, now: java.time.Instant, before: LocalDate? = null): List<SetLog> =
         preset.orderedExercises.flatMap { ex ->
-            val s = Progression.suggest(ex, plan, db)
+            val last = Progression.lastSession(ex.name, plan, before)
+            val s = Progression.suggest(ex, plan, db, before)
             val reps = if (s.verdict == Progression.Verdict.Ready) s.reps else ex.reps
             val w = if (s.verdict == Progression.Verdict.Ready) s.weight else ex.weightLbs
-            (0 until maxOf(1, ex.sets)).map { i -> SetLog(exerciseName = ex.name, setIndex = i, reps = reps, weightLbs = w, createdAt = now) }
+            // Last time's warm-ups come along as they were; the working sets are today's target.
+            val warmups = last?.sets.orEmpty().filter { it.type == SetType.WARMUP }
+            warmups.mapIndexed { i, x -> SetLog(exerciseName = ex.name, setIndex = i, reps = x.reps, weightLbs = x.weight, createdAt = now, type = SetType.WARMUP) } +
+                (0 until maxOf(1, ex.sets)).map { i -> SetLog(exerciseName = ex.name, setIndex = warmups.size + i, reps = reps, weightLbs = w, createdAt = now) }
         }
 
     /** The built workout matching a scheduled session's name, if any. */
@@ -246,7 +274,7 @@ object WorkoutLogging {
         values.groupingBy { it }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<T, Int>> { it.value }.thenComparator { a, b -> tieBreak.compare(b.key, a.key) }).firstOrNull()?.key
 
     /** What today's sets say each exercise's target is: set count, the most common reps and weight (higher wins ties). */
-    fun targetsFrom(sets: List<SetLog>): List<Target> = sets.filter { it.reps > 0 }.groupBy { it.exerciseName.trim().lowercase() }.values.map { group ->
+    fun targetsFrom(sets: List<SetLog>): List<Target> = sets.filter { it.reps > 0 && it.type.isWorking }.groupBy { it.exerciseName.trim().lowercase() }.values.map { group ->
         Target(group.first().exerciseName, group.size, mode(group.map { it.reps }, naturalOrder()) ?: 0,
             mode(group.map { it.weightLbs ?: 0.0 }, naturalOrder())?.takeIf { it > 0 })
     }

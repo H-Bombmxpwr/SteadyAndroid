@@ -182,11 +182,19 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (selecting) 150.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                SteadyCard {
+                // Tap anywhere on the summary to open the full day breakdown (like a meal card's macros); tap again to fold it.
+                var open by rememberSaveable(date.toString()) { mutableStateOf(false) }
+                SteadyCard(onClick = { open = !open }) {
                     Row { StatTile("Calories", "${day.totalCalories}", Modifier.weight(1f), Tints.food, "of ${t.calories}"); Spacer(Modifier.width(8.dp))
                         StatTile("Protein", "${day.totalProtein} g", Modifier.weight(1f), Tints.workout, "of ${t.proteinGrams} g") }
                     val f = day.totalFacts
-                    Dim("${fmt(f.carbsGrams, 0)} g carbs · ${fmt(f.fatGrams, 0)} g fat · ${fmt(f.fiberGrams, 0)} g fiber · ${fmt(f.sodiumMg, 0)} mg sodium")
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Dim("${fmt(f.carbsGrams, 0)} g carbs · ${fmt(f.fatGrams, 0)} g fat · ${fmt(f.fiberGrams, 0)} g fiber", Modifier.weight(1f))
+                        val turn by animateFloatAsState(if (open) 180f else 0f, label = "summaryChevron")
+                        Icon(Icons.Default.ExpandMore, if (open) "Hide nutrition details" else "Show nutrition details", Modifier.size(20.dp).rotate(turn),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { DayBreakdown(day, t) }
                     if (day.caloriesEaten > 0 || day.proteinGrams > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                         Dim("Quick-added: ${day.caloriesEaten} cal · ${day.proteinGrams} g", Modifier.weight(1f))
                         TextButton(onClick = { vm.mutatePlan { p, _ -> p.ensureDay(date).apply { caloriesEaten = 0; proteinGrams = 0 } } }) { Text("Clear") }
@@ -523,5 +531,56 @@ private fun MealMacros(foods: List<FoodLog>) {
         }
         Dim("${fmt(f.fiberGrams, 0)} g fiber · ${fmt(f.sugarGrams, 0)} g sugar · ${fmt(f.saturatedFatGrams, 0)} g sat fat · ${fmt(f.sodiumMg, 0)} mg sodium",
             Modifier.padding(top = 6.dp))
+    }
+}
+
+/**
+ * The whole day's nutrition, opened from the summary card: calories left, protein / carbs / fat against their targets
+ * with each one's share of calories, then the minor nutrients with the daily limits/goals used in Stats.
+ */
+@Composable
+private fun DayBreakdown(day: DayLog, t: DailyTargets) {
+    val f = day.totalFacts
+    val kcal = day.totalCalories
+    val left = t.calories - kcal
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(if (left >= 0) "$left" else "${-left}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge,
+                color = if (left >= 0) MaterialTheme.colorScheme.onSurface else Tints.danger)
+            Spacer(Modifier.width(6.dp)); Dim(if (left >= 0) "cal left" else "cal over")
+        }
+        val parts = listOfNotNull("${t.calories} goal", "${day.foodCalories} food",
+            day.alcoholCalories.takeIf { it > 0 }?.let { "$it alcohol" }, day.caloriesEaten.takeIf { it > 0 }?.let { "$it quick-added" })
+        Dim(parts.joinToString(" · "))
+        Spacer(Modifier.height(12.dp))
+        val total = maxOf(1, kcal).toDouble()
+        listOf(Triple("Protein", day.totalProtein.toDouble() to t.proteinGrams, 4.0 to Tints.workout),
+            Triple("Carbs", f.carbsGrams to t.carbGrams, 4.0 to Tints.supplement),
+            Triple("Fat", f.fatGrams to t.fatGrams, 9.0 to Tints.alcohol)).forEach { (label, amounts, k) ->
+            val (grams, target) = amounts; val (perG, color) = k
+            val pct = (grams * perG / total * 100).coerceIn(0.0, 100.0)
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${fmt(grams, 0)}" + (target?.let { " / $it" } ?: "") + " g", fontWeight = FontWeight.SemiBold)
+                    Dim("  ${fmt(pct, 0)}% of cal")
+                }
+                val progress = if (target != null && target > 0) grams / target else pct / 100
+                LinearProgressIndicator(progress = { progress.toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 4.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = if (target != null && grams > target * 1.1 && label != "Protein") Tints.warn else color, trackColor = color.copy(alpha = 0.15f))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        val rows = listOf("Fiber" to "${fmt(f.fiberGrams, 0)} / 28 g", "Sugar" to "${fmt(f.sugarGrams, 0)} g",
+            "Saturated fat" to "${fmt(f.saturatedFatGrams, 0)} g", "Trans fat" to "${fmt(f.transFatGrams, 1)} g",
+            "Cholesterol" to "${fmt(f.cholesterolMg, 0)} mg", "Sodium" to "${fmt(f.sodiumMg, 0)} / 2300 mg",
+            "Potassium" to "${fmt(f.potassiumMg, 0)} mg", "Calcium" to "${fmt(f.calciumMg, 0)} mg", "Iron" to "${fmt(f.ironMg, 1)} mg")
+        rows.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                pair.forEach { (k, v) -> Row(Modifier.weight(1f)) { Dim(k, Modifier.weight(1f)); Text(v, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) } }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (day.foods.any { it.partialNutrition }) Dim("Some foods didn't list every nutrient, so these totals may run low.", Modifier.padding(top = 6.dp))
     }
 }

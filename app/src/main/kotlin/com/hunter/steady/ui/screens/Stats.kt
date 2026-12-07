@@ -19,7 +19,7 @@ enum class StatRange(val label: String) { TODAY("Today"), D7("7D"), D30("30D"), 
 
 /** Port of 75/Views/Stats/StatsView.swift + NutritionViews (report) + EatingRhythm. */
 @Composable
-fun StatsScreen(vm: AppViewModel, g: SteadyGraph) {
+fun StatsScreen(vm: AppViewModel, g: SteadyGraph, open: (com.hunter.steady.ui.Overlay) -> Unit = {}) {
     val plan = g.plan!!; val profile = g.profile!!; val today = vm.today; val zone = vm.tc.zone
     var range by remember { mutableStateOf(StatRange.D30) }
     var hideGoal by remember { mutableStateOf(false) }
@@ -37,8 +37,12 @@ fun StatsScreen(vm: AppViewModel, g: SteadyGraph) {
         item { ChoiceChips(StatRange.entries, range, { it.label }) { range = it } }
         if (!hidden) item {
             val trend = CalorieEngine.weightTrend(plan).filter { it.date in start..today }
-            SteadyCard {
-                SectionHeader("Weight", Icons.Default.MonitorWeight, Tints.weight, trailing = { if (profile.mode.tracksGoalWeight) TextButton(onClick = { hideGoal = !hideGoal }) { Text(if (hideGoal) "Show goal" else "Hide goal line") } })
+            // Tap the graph for every weigh-in with its progress photos.
+            SteadyCard(onClick = { open(com.hunter.steady.ui.Overlay.WeightHistory) }) {
+                SectionHeader("Weight", Icons.Default.MonitorWeight, Tints.weight, trailing = { Row {
+                    if (profile.mode.tracksGoalWeight) TextButton(onClick = { hideGoal = !hideGoal }) { Text(if (hideGoal) "Show goal" else "Hide goal") }
+                    TextButton(onClick = { open(com.hunter.steady.ui.Overlay.WeightHistory) }) { Text("History") }
+                } })
                 LineChart(listOf(Series(trend.mapNotNull { p -> p.raw?.let { idx(p.date) to it } }, Tints.weight.copy(alpha = 0.5f), dots = true),
                     Series(trend.map { idx(it.date) to it.trend }, Tints.weight)), n,
                     "Weight trend ${trend.firstOrNull()?.trend?.let { fmt(it) } ?: "—"} to ${trend.lastOrNull()?.trend?.let { fmt(it) } ?: "—"} pounds",

@@ -17,6 +17,12 @@ fun signingValue(environment: String, property: String): String? =
     providers.environmentVariable(environment).orNull?.takeIf { it.isNotBlank() }
         ?: keystoreProps.getProperty(property)?.takeIf { it.isNotBlank() }
 
+// Local, gitignored settings (SDK path, API keys).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 val releaseStoreFile = signingValue("ANDROID_SIGNING_STORE_FILE", "storeFile")
 val requireReleaseSigning = providers.gradleProperty("steady.requireReleaseSigning").orNull == "true"
 check(!requireReleaseSigning || releaseStoreFile != null) { "Release signing is required. Configure the Android signing secrets (docs/ci-builds.md)." }
@@ -42,6 +48,13 @@ android {
         // Optional owner-funded AI proxy (spec §7.2). Empty = BYOK only. Never a raw API key.
         resValue("string", "package_name", "com.hunter.steady.android")
         buildConfigField("String", "AI_PROXY_URL", "\"${(project.findProperty("steady.aiProxyUrl") ?: "")}\"")
+        // USDA FoodData Central key for food search (free at https://fdc.nal.usda.gov/api-key-signup), kept in the
+        // gitignored local.properties as steady.fdcKey. Empty = the shared DEMO_KEY (a handful of searches an hour).
+        // Lookup order: STEADY_FDC_KEY env var (CI), -Psteady.fdcKey / gradle.properties, then local.properties.
+        val fdcKey = providers.environmentVariable("STEADY_FDC_KEY").orNull?.takeIf { it.isNotBlank() }
+            ?: (project.findProperty("steady.fdcKey") as String?)?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty("steady.fdcKey").orEmpty()
+        buildConfigField("String", "FDC_API_KEY", "\"$fdcKey\"")
     }
 
     signingConfigs {

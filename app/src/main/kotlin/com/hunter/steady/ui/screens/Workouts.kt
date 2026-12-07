@@ -3,7 +3,9 @@ package com.hunter.steady.ui.screens
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +15,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -379,7 +384,7 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
 
     fun load(p: WorkoutPreset) {
         presetId = p.id; name = p.name; minutes = p.defaultMinutes; cat = p.category; outdoor = p.outdoor; saveToPreset = false
-        sets.clear(); sets.addAll(WorkoutLogging.plannedSets(p, plan, vm.exercises, vm.tc.now()))
+        sets.clear(); sets.addAll(WorkoutLogging.plannedSets(p, plan, vm.exercises, vm.tc.now(), before = date))
     }
     LaunchedEffect(Unit) {
         if (presetId != null) return@LaunchedEffect
@@ -415,27 +420,14 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
             exerciseOrder.forEach { exName ->
                 item(key = "ex-" + exName.lowercase()) {
                     val presetEx = preset?.exercises?.firstOrNull { it.name.equals(exName, true) }
-                    val last = remember(exName) { Progression.lastSession(exName, plan) }
+                    val last = remember(exName) { Progression.lastSession(exName, plan, before = date) }
                     SteadyCard {
                         Text(exName, fontWeight = FontWeight.Bold)
                         presetEx?.let { Dim("Target: ${it.targetText}") }
-                        last?.let { l -> Dim("Last time (${l.date.format(DateTimeFormatter.ofPattern("MMM d"))}): " + l.sets.joinToString(", ") { "${it.reps}${it.weight?.takeIf { w -> w > 0 }?.let { w -> "×${fmt(w)}" } ?: ""}" }) }
-                        presetEx?.let { val sg = Progression.suggest(it, plan, vm.exercises)
+                        last?.let { l -> Dim("Last time · ${l.date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))}: " + l.sets.joinToString(", ") { setText(it) }) }
+                        presetEx?.let { val sg = Progression.suggest(it, plan, vm.exercises, before = date)
                             Text(sg.note, style = MaterialTheme.typography.bodySmall, color = if (sg.verdict == Progression.Verdict.Ready) Tints.workout else MaterialTheme.colorScheme.onSurfaceVariant) }
-                        sets.withIndex().filter { it.value.exerciseName.equals(exName, true) }.forEachIndexed { n, (i, s) ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Set ${n + 1}", Modifier.weight(1f))
-                                NumberField("Reps", s.reps.toDouble(), { v -> sets[i] = SetLog(s.id, s.exerciseName, n, v?.toInt() ?: 0, s.weightLbs, s.createdAt) }, Modifier.width(80.dp), decimals = false)
-                                Spacer(Modifier.width(4.dp))
-                                NumberField("lb", s.weightLbs, { v -> sets[i] = SetLog(s.id, s.exerciseName, n, s.reps, v, s.createdAt) }, Modifier.width(90.dp))
-                                IconButton(onClick = { sets.removeAt(i) }) { Icon(Icons.Default.Close, "Remove set ${n + 1} of $exName") }
-                            }
-                        }
-                        TextButton(onClick = {
-                            val prev = sets.lastOrNull { it.exerciseName.equals(exName, true) }
-                            val idx = sets.indexOfLast { it.exerciseName.equals(exName, true) }
-                            sets.add(idx + 1, SetLog(exerciseName = exName, setIndex = sets.count { it.exerciseName.equals(exName, true) }, reps = prev?.reps ?: 10, weightLbs = prev?.weightLbs, createdAt = vm.tc.now()))
-                        }) { Icon(Icons.Default.Add, null); Text(" Add set") }
+                        ExerciseSets(exName, sets, last, vm.tc.now())
                     }
                 }
             }
@@ -456,7 +448,7 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
                         // Renumber per exercise so set order matches what's on screen.
                         val counters = mutableMapOf<String, Int>()
                         val final = sets.filter { it.reps > 0 }.map { s -> val k = s.exerciseName.lowercase(); val n = counters.getOrDefault(k, 0); counters[k] = n + 1
-                            SetLog(s.id, s.exerciseName, n, s.reps, s.weightLbs, s.createdAt) }
+                            s.copy(setIndex = n) }
                         val writeBack = saveToPreset && preset != null
                         val sessionKey = scheduled?.takeIf { preset != null && it.name.equals(preset.name, true) && name.trim().equals(it.name.trim(), true) }?.skipKey
                         vm.mutatePlan { p, _ ->
@@ -475,4 +467,90 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
             }
         }
     }
+}
+
+/** "135×8", "W 95×10", "D 95×12", "8F" — a set in one short token. */
+private fun setText(s: Progression.LoggedSet): String {
+    val w = s.weight?.takeIf { it > 0 }?.let { "${fmt(it)}×" } ?: ""
+    return (if (s.type == SetType.NORMAL || s.type == SetType.FAILURE) "" else s.type.badge + " ") + w + s.reps + if (s.type == SetType.FAILURE) " (F)" else ""
+}
+
+/**
+ * One exercise's sets as a table — SET · PREVIOUS · LB · REPS. Tap the set label to mark it a warm-up, drop set or
+ * set to failure (or remove it); warm-ups are lettered W and don't take a working-set number. PREVIOUS is the same
+ * slot from last time (2nd warm-up ↔ 2nd warm-up, 3rd working set ↔ 3rd working set); tap it to copy those numbers in.
+ */
+@Composable
+private fun ExerciseSets(exName: String, sets: androidx.compose.runtime.snapshots.SnapshotStateList<SetLog>, last: Progression.Session?, now: java.time.Instant) {
+    val mine = sets.withIndex().filter { it.value.exerciseName.equals(exName, true) }
+    val types = mine.map { it.value.type }
+    val labels = Progression.setLabels(types)
+    val ordinals = Progression.ordinals(types)
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf("SET" to 44.dp, "PREVIOUS" to null, "LB" to 80.dp, "REPS" to 64.dp).forEach { (h, w) ->
+            Text(h, style = MaterialTheme.typography.labelSmall, color = dim, fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = if (w == null) Modifier.weight(1f) else Modifier.width(w).padding(horizontal = 2.dp))
+        }
+    }
+    mine.forEachIndexed { n, (i, s) -> key(s.id) {
+        val prev = last?.previous(s.type, ordinals[n])
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            var menu by remember { mutableStateOf(false) }
+            Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
+                val tint = when (s.type) { SetType.WARMUP -> Tints.warn; SetType.DROP -> Tints.water; SetType.FAILURE -> Tints.danger; SetType.NORMAL -> MaterialTheme.colorScheme.onSurface }
+                Surface(onClick = { menu = true }, shape = RoundedCornerShape(8.dp), color = tint.copy(alpha = 0.14f),
+                    modifier = Modifier.size(width = 38.dp, height = 34.dp).semantics { contentDescription = "Set ${labels[n]}, ${s.type.label}. Change set type" }) {
+                    Box(contentAlignment = Alignment.Center) { Text(labels[n], fontWeight = FontWeight.Bold, color = tint) }
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    SetType.entries.forEach { t ->
+                        DropdownMenuItem(text = { Text(t.label) }, leadingIcon = { Text(t.badge.ifEmpty { "#" }, fontWeight = FontWeight.Bold) },
+                            trailingIcon = { if (t == s.type) Icon(Icons.Default.Check, null) },
+                            onClick = { sets[i] = s.copy(type = t); menu = false })
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Remove set", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { sets.removeAt(i); menu = false })
+                }
+            }
+            val prevText = prev?.let { p -> (p.weight?.takeIf { it > 0 }?.let { "${fmt(it)} lb × " } ?: "") + p.reps + if (p.type == SetType.FAILURE) " F" else "" } ?: "—"
+            Text(prevText, color = dim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f).then(if (prev != null) Modifier.clickable(onClickLabel = "Copy last time's numbers") {
+                    sets[i] = s.copy(reps = prev.reps, weightLbs = prev.weight) } else Modifier).padding(vertical = 10.dp))
+            SetCell(s.weightLbs, prev?.weight?.takeIf { it > 0 }, true, Modifier.width(80.dp), "Weight in pounds, set ${labels[n]}") { v -> sets[i] = s.copy(weightLbs = v) }
+            SetCell(s.reps.takeIf { it > 0 }?.toDouble(), prev?.reps?.toDouble(), false, Modifier.width(64.dp), "Reps, set ${labels[n]}") { v -> sets[i] = s.copy(reps = v?.toInt() ?: 0) }
+        }
+    } }
+    TextButton(onClick = {
+        val prev = sets.lastOrNull { it.exerciseName.equals(exName, true) }
+        val idx = sets.indexOfLast { it.exerciseName.equals(exName, true) }
+        sets.add(idx + 1, SetLog(exerciseName = exName, setIndex = mine.size, reps = prev?.reps ?: 10, weightLbs = prev?.weightLbs, createdAt = now,
+            // A new set after warm-ups is a working set; after a drop set, another drop.
+            type = if (prev?.type == SetType.DROP) SetType.DROP else SetType.NORMAL))
+    }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Text(" Add set") }
+}
+
+/** A compact number box for the set table; shows last time's value as a faint hint while empty. */
+@Composable
+private fun SetCell(value: Double?, hint: Double?, decimals: Boolean, modifier: Modifier, description: String, onChange: (Double?) -> Unit) {
+    var text by remember { mutableStateOf(numberText(value, decimals)) }
+    fun parse(t: String) = t.replace(',', '.').toDoubleOrNull()
+    val shown = if (parse(text) == value) text else numberText(value, decimals)
+    val s = com.hunter.steady.ui.theme.LocalSteady.current
+    androidx.compose.foundation.text.BasicTextField(shown, { t -> text = t; onChange(parse(t)) },
+        modifier.padding(horizontal = 2.dp).height(38.dp).clip(RoundedCornerShape(8.dp)).background(s.surface2).semantics { contentDescription = description },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = if (decimals) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Number),
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (shown.isEmpty() && hint != null) Text(numberText(hint, decimals), color = s.textDim.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyLarge)
+                inner()
+            }
+        })
 }

@@ -36,6 +36,8 @@ data class FoodItem(
     val source: String? = null,
     /** Volume conversion when known (from "1 cup (45 g)" style servings). */
     val gramsPerCup: Double? = null,
+    /** Brand, for search ranking ("hebrew national hot dog" matches the brand + "Franks"). Not logged. */
+    val brand: String? = null,
 ) {
     val density get() = if (servingOnly) null else FoodDensity.of(kcal100)
     fun calories(grams: Double) = (kcal100 * grams / 100).roundToIntSwift()
@@ -85,28 +87,8 @@ object OpenFoodFactsMapping {
         fiberG = n["fiber_100g"] ?: 0.0, sugarG = n["sugars_100g"] ?: 0.0, potassiumMg = (n["potassium_100g"] ?: 0.0) * 1000,
         calciumMg = (n["calcium_100g"] ?: 0.0) * 1000, ironMg = (n["iron_100g"] ?: 0.0) * 1000)
 
-    fun displayName(name: String, brands: String?): String {
-        val brand = brands?.split(",")?.firstOrNull()?.trim()
-        return if (brand != null && !name.contains(brand, ignoreCase = true)) "$name — $brand" else name
-    }
+    fun displayName(name: String, brands: String?): String = FoodSearch.displayName(name, brands)
 
     /** Re-rank by how well the name matches the query; OFF popularity breaks ties. */
-    fun rank(items: List<FoodItem>, query: String): List<FoodItem> {
-        val tokens = query.lowercase().split(" ").filter { it.isNotEmpty() }
-        return items.mapIndexed { index, item ->
-            var score = index * 10
-            val name = item.name.lowercase()
-            val words = name.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
-            for (t in tokens) {
-                score -= when {
-                    t in words || (t + "s") in words || (t + "es") in words -> 10_000
-                    words.any { it.startsWith(t) } -> 4_000
-                    name.contains(t) -> 1_000
-                    else -> 0
-                }
-            }
-            score += minOf(name.length, 120)
-            item to score
-        }.sortedBy { it.second }.map { it.first }
-    }
+    fun rank(items: List<FoodItem>, query: String): List<FoodItem> = FoodSearch.rank(items, query)
 }

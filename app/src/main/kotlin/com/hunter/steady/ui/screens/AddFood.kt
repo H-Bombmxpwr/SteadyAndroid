@@ -26,7 +26,7 @@ import com.hunter.steady.domain.*
 import com.hunter.steady.platform.AIError
 import com.hunter.steady.platform.Gemini
 import com.hunter.steady.platform.MealItem
-import com.hunter.steady.platform.OpenFoodFacts
+import com.hunter.steady.platform.FoodSearchService
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.*
 import com.hunter.steady.ui.theme.LocalSteady
@@ -90,7 +90,7 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
             Spacer(Modifier.height(8.dp))
             val onItems: (List<MealItem>, String?, Boolean?) -> Unit = { items, note, grounded -> review = items; reviewNote = note; reviewGrounded = grounded }
             key(path, resetKey) { when (path) {
-                FoodPath.SEARCH -> SearchPath(vm, g, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams, unit ->
+                FoodPath.SEARCH -> SearchPath(vm, g, onItems = onItems, onDescribe = { path = FoodPath.DESCRIBE }, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams, unit ->
                     log(listOf(item.toLog(grams, meal, "off", vm.tc.now(), unit))) }
                 FoodPath.SCAN -> BarcodePath(vm) { item, grams, unit -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now(), unit))) }
                 FoodPath.DESCRIBE -> DescribePath(vm, onItems)
@@ -171,20 +171,49 @@ private fun ReviewItems(items: List<MealItem>, note: String?, grounded: Boolean?
 }
 
 @Composable
-private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
+private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem>, String?, Boolean?) -> Unit, onDescribe: () -> Unit,
+                       onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
     val plan = g.plan!!
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val gemini = remember { Gemini(ctx) { vm.settings.value } }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<FoodItem>>(emptyList()) }
+    var cursor by remember { mutableStateOf<FoodSearchService.Cursor?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var looking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<FoodItem?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(query, attempt) {
-        if (query.trim().length < 2) { results = emptyList(); error = null; loading = false; return@LaunchedEffect }
+        results = emptyList(); cursor = null; loadingMore = false
+        if (query.trim().length < 2) { error = null; loading = false; return@LaunchedEffect }
         kotlinx.coroutines.delay(450) // debounce; a newer keystroke cancels this effect
         loading = true; error = null
-        try { results = OpenFoodFacts.search(query.trim()) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = e.message }
+        try { val page = FoodSearchService.first(query.trim()); results = page.items; cursor = page.next }
+        catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = e.message }
         loading = false
+    }
+    fun loadMore() {
+        val c = cursor ?: return
+        if (loadingMore) return
+        loadingMore = true
+        scope.launch {
+            try { val page = FoodSearchService.more(c, results); if (c.query == query.trim()) { results = results + page.items; cursor = page.next } }
+            catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = e.message }
+            loadingMore = false
+        }
+    }
+    /** Restaurant and chain foods aren't in the open databases: Gemini looks up the chain's published numbers. */
+    fun lookUp() {
+        if (!gemini.isConfigured) { onDescribe(); return }
+        looking = true; error = null
+        scope.launch {
+            try { val r = gemini.mealBreakdown(query.trim()); onItems(r.items, r.assumed, r.grounded) }
+            catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = Gemini.userMessage(e) }
+            looking = false
+        }
     }
     val p = picked
     if (p != null) { PortionPicker(p, onCancel = { picked = null }) { grams, unit -> onLog(p, grams, unit) }; return }
@@ -195,13 +224,14 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> U
         .flatMap { d -> d.foods.sortedByDescending { it.occurredAt } }.distinctBy { it.name.trim().lowercase() }
     val favorites = recents.filter { it.favorite }
     val q = query.trim()
-    fun matches(name: String) = q.isEmpty() || q.split(" ").filter { it.isNotBlank() }.all { name.contains(it, ignoreCase = true) }
+    // Same matching as online search: punctuation, plurals and synonyms forgiven ("hebrew national hot dog" finds "Hebrew National, Beef Franks").
+    fun matches(name: String) = q.isEmpty() || FoodSearch.matches(name, q)
     val myMatches = myFoods.filter { matches(it.name) }
     val customNames = myFoods.map { it.name.lowercase() }.toSet()
     val favMatches = favorites.filter { matches(it.name) && it.name.lowercase() !in customNames }
     val recentMatches = recents.filter { matches(it.name) && !it.favorite && it.name.lowercase() !in customNames }.take(if (q.isEmpty()) 40 else 10)
 
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search your foods and Open Food Facts") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search foods & brands") }, leadingIcon = { Icon(Icons.Default.Search, null) },
         singleLine = true, trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search") } })
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     // Retry bumps a key so the search really re-runs (it used to set the same text back, which did nothing).
@@ -230,11 +260,38 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onRelog: (FoodLog) -> U
         if (q.isEmpty() && myMatches.isEmpty() && favMatches.isEmpty() && recentMatches.isEmpty()) item {
             EmptyState("Nothing logged yet", "Search above, scan a barcode, or add a custom food — what you log shows up here for one-tap re-logging.")
         }
+        // When nothing (or little) matches every word, offer the web lookup up top — that's the restaurant case.
+        val complete = results.count { FoodSearch.matchesAll(it.name, q, it.brand) }
+        val lookupFirst = q.length >= 2 && !loading && complete < 3
+        if (lookupFirst) item { LookUpRow(q, looking, gemini.isConfigured, ::lookUp) }
         if (results.isNotEmpty()) {
-            item { SectionHeader("Open Food Facts", Icons.Default.Public) }
+            item { SectionHeader("Search results", Icons.Default.Public) }
             items(results) { item -> FoodRow(item) { picked = item } }
+            item {
+                if (cursor != null) OutlinedButton(onClick = ::loadMore, enabled = !loadingMore, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    if (loadingMore) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Text("  Loading more…") }
+                    else Text("Load more results")
+                } else Dim("End of results", Modifier.padding(vertical = 8.dp))
+            }
+        } else if (q.length >= 2 && !loading && error == null) item { Dim("No database matches for “$q”.", Modifier.padding(vertical = 8.dp)) }
+        if (q.length >= 2 && !lookupFirst) item { LookUpRow(q, looking, gemini.isConfigured, ::lookUp) }
+        if (q.length >= 2) item { Dim("Data: Open Food Facts contributors (ODbL) and USDA FoodData Central.", Modifier.padding(vertical = 8.dp)) }
+    }
+}
+
+/** "Look up “daves hot chicken slider” online" — sends just the search text to Gemini, which reads the chain's published nutrition. */
+@Composable
+private fun LookUpRow(q: String, busy: Boolean, configured: Boolean, onClick: () -> Unit) {
+    SteadyCard(Modifier.padding(vertical = 6.dp), tint = Tints.workout, onClick = if (busy) null else onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Default.TravelExplore, null, tint = Tints.workout)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (busy) "Looking up “$q”…" else "Look up “$q” online", fontWeight = FontWeight.SemiBold, maxLines = 2)
+                Dim(if (configured) "Restaurant and chain foods (Dave's Hot Chicken, Chipotle…) — uses the restaurant's published nutrition. Only this text is sent to Google Gemini."
+                    else "Restaurant and chain foods need AI lookup — set up a free Gemini key.")
+            }
         }
-        if (q.length >= 2) item { Dim("Data © Open Food Facts contributors, ODbL.") }
     }
 }
 
@@ -248,7 +305,7 @@ private fun FoodRow(item: FoodItem, onClick: () -> Unit) {
             val pg = item.portionGrams
             val line = if (pg != null) "${item.calories(pg)} cal · ${if (item.proteinUnknown) "protein not listed" else "${item.protein(pg)} g protein"} per ${item.portionDescription ?: "${fmt(pg, 0)} g serving"}"
                 else "${item.kcal100.roundToIntSwift()} cal · ${if (item.proteinUnknown) "protein not listed" else "${fmt(item.protein100)} g protein"} per 100 g" + (item.portionDescription?.let { " · serving $it" } ?: "")
-            Dim(line)
+            Dim(line + if (item.source == "usda") " · USDA" else "")
         }
     }
 }
