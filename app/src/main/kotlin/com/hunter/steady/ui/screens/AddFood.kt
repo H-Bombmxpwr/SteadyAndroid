@@ -90,7 +90,8 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
             Spacer(Modifier.height(8.dp))
             val onItems: (List<MealItem>, String?, Boolean?) -> Unit = { items, note, grounded -> review = items; reviewNote = note; reviewGrounded = grounded }
             key(path, resetKey) { when (path) {
-                FoodPath.SEARCH -> SearchPath(vm, g, onItems = onItems, onDescribe = { path = FoodPath.DESCRIBE }, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams, unit ->
+                FoodPath.SEARCH -> SearchPath(vm, g, onItems = onItems, onDescribe = { path = FoodPath.DESCRIBE },
+                    onLogSaved = { sm, servings -> log(sm.makeLogs(servings, meal, vm.tc.now())) }, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams, unit ->
                     log(listOf(item.toLog(grams, meal, "off", vm.tc.now(), unit))) }
                 FoodPath.SCAN -> BarcodePath(vm) { item, grams, unit -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now(), unit))) }
                 FoodPath.DESCRIBE -> DescribePath(vm, onItems)
@@ -172,7 +173,7 @@ private fun ReviewItems(items: List<MealItem>, note: String?, grounded: Boolean?
 
 @Composable
 private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem>, String?, Boolean?) -> Unit, onDescribe: () -> Unit,
-                       onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
+                       onLogSaved: (SavedMeal, Double) -> Unit, onRelog: (FoodLog) -> Unit, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
     val plan = g.plan!!
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -185,6 +186,7 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
     var looking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<FoodItem?>(null) }
+    var pickedMeal by remember { mutableStateOf<SavedMeal?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(query, attempt) {
         results = emptyList(); cursor = null; loadingMore = false
@@ -217,6 +219,8 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
     }
     val p = picked
     if (p != null) { PortionPicker(p, onCancel = { picked = null }) { grams, unit -> onLog(p, grams, unit) }; return }
+    val pm = pickedMeal
+    if (pm != null) { SavedMealPortion(pm, onBack = { pickedMeal = null }) { servings -> onLogSaved(pm, servings) }; return }
 
     // Your own foods first: custom foods, favorites, and the last 30 days of logs (newest first, one per name).
     val myFoods = MyFoods.all(g)
@@ -227,6 +231,10 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
     // Same matching as online search: punctuation, plurals and synonyms forgiven ("hebrew national hot dog" finds "Hebrew National, Beef Franks").
     fun matches(name: String) = q.isEmpty() || FoodSearch.matches(name, q)
     val myMatches = myFoods.filter { matches(it.name) }
+    // Saved meals and recipes (the Saved meals tab's library) match by name or by any food in them.
+    val savedMatches = g.savedMeals.filter { it.inLibrary && !MyFoods.isCustomFood(it) && it.items.isNotEmpty() }
+        .filter { m -> matches(m.name) || (q.isNotEmpty() && m.items.any { FoodSearch.matches(it.name, q) }) }
+        .sortedBy { it.name.lowercase() }
     val customNames = myFoods.map { it.name.lowercase() }.toSet()
     val favMatches = favorites.filter { matches(it.name) && it.name.lowercase() !in customNames }
     val recentMatches = recents.filter { matches(it.name) && !it.favorite && it.name.lowercase() !in customNames }.take(if (q.isEmpty()) 40 else 10)
@@ -249,6 +257,15 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
                 }
             }
         }
+        if (savedMatches.isNotEmpty()) {
+            item { SectionHeader("Saved meals", Icons.Default.RestaurantMenu) }
+            items(savedMatches, key = { "saved-" + it.id }) { m ->
+                Column(Modifier.fillMaxWidth().clickable { pickedMeal = m }.padding(vertical = 10.dp)) {
+                    Text(m.name); Dim(m.servingSummary)
+                    if (m.items.size > 1) Dim(m.orderedItems.joinToString(", ") { it.name })
+                }
+            }
+        }
         if (favMatches.isNotEmpty()) {
             item { SectionHeader("Favorites", Icons.Default.Star) }
             items(favMatches, key = { "fav-" + it.id }) { f -> RecentRow(f, onPick = { picked = FoodItem.from(f) }, onRelog = { onRelog(f) }) }
@@ -257,7 +274,7 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
             item { SectionHeader("Recent", Icons.Default.History) }
             items(recentMatches, key = { "rec-" + it.id }) { f -> RecentRow(f, onPick = { picked = FoodItem.from(f) }, onRelog = { onRelog(f) }) }
         }
-        if (q.isEmpty() && myMatches.isEmpty() && favMatches.isEmpty() && recentMatches.isEmpty()) item {
+        if (q.isEmpty() && myMatches.isEmpty() && savedMatches.isEmpty() && favMatches.isEmpty() && recentMatches.isEmpty()) item {
             EmptyState("Nothing logged yet", "Search above, scan a barcode, or add a custom food — what you log shows up here for one-tap re-logging.")
         }
         // When nothing (or little) matches every word, offer the web lookup up top — that's the restaurant case.
