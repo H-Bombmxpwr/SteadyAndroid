@@ -21,6 +21,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hunter.steady.data.DraftSet
+import com.hunter.steady.data.WorkoutDraft
+import com.hunter.steady.data.WorkoutDrafts
 import com.hunter.steady.domain.*
 import com.hunter.steady.platform.TrainingFeed
 import com.hunter.steady.ui.AppViewModel
@@ -371,39 +374,86 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
     val scheduled = remember { if (existing != null) null else plan.allSessions(date, vm.tc.zone)
         .filter { !it.completed && plan.dayLog(date)?.isWorkoutSkipped(it.skipKey) != true }
         .firstOrNull { WorkoutLogging.presetFor(it.name, plan) != null } }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var minutes by remember { mutableIntStateOf(existing?.minutes ?: 45) }
-    var cat by remember { mutableStateOf(existing?.category ?: WorkoutCategory.STRENGTH) }
-    var intensity by remember { mutableStateOf(existing?.intensity ?: WorkoutIntensity.MODERATE) }
-    var start by remember { mutableIntStateOf(existing?.minutesOfDay(vm.tc.zone) ?: vm.tc.minutesOfDay(vm.tc.now())) }
-    var outdoor by remember { mutableStateOf(existing?.outdoor ?: false) }
-    val sets = remember { mutableStateListOf<SetLog>().apply { existing?.sets?.sortedBy { it.setIndex }?.forEach { add(it) } } }
-    var presetId by remember { mutableStateOf<String?>(null) }
-    var saveToPreset by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    // A workout in progress when Android killed the app comes back exactly as it was (see WorkoutDrafts).
+    val draft = remember { WorkoutDrafts.load(ctx)?.takeIf { it.matches(date, editId) } }
+    var name by remember { mutableStateOf(draft?.name ?: existing?.name ?: "") }
+    var minutes by remember { mutableIntStateOf(draft?.minutes ?: existing?.minutes ?: 45) }
+    var cat by remember { mutableStateOf(draft?.categoryValue ?: existing?.category ?: WorkoutCategory.STRENGTH) }
+    var intensity by remember { mutableStateOf(draft?.intensityValue ?: existing?.intensity ?: WorkoutIntensity.MODERATE) }
+    var start by remember { mutableIntStateOf(draft?.start ?: existing?.minutesOfDay(vm.tc.zone) ?: vm.tc.minutesOfDay(vm.tc.now())) }
+    var outdoor by remember { mutableStateOf(draft?.outdoor ?: existing?.outdoor ?: false) }
+    val sets = remember { mutableStateListOf<SetLog>().apply {
+        if (draft != null) draft.sets.forEach { add(it.toSet()) } else existing?.sets?.sortedBy { it.setIndex }?.forEach { add(it) } } }
+    var presetId by remember { mutableStateOf(draft?.presetId) }
+    var saveToPreset by remember { mutableStateOf(draft?.saveToPreset ?: false) }
     var picking by remember { mutableStateOf(false) }
+    // Workout timer: starting a new workout today starts the clock; Length and Started follow it until you stop it
+    // or set them by hand.
+    val timeable = existing == null && date == vm.today
+    var timerStartedAt by remember { mutableStateOf(if (draft != null) draft.timerStartedAt else if (timeable) System.currentTimeMillis() else null) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(timerStartedAt) { while (timerStartedAt != null) { nowMs = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+    val elapsedMs = timerStartedAt?.let { (nowMs - it).coerceAtLeast(0) }
+    fun timedMinutes() = timerStartedAt?.let { (((System.currentTimeMillis() - it) / 60_000.0) + 0.5).toInt().coerceAtLeast(1) }
+    fun timedStart() = timerStartedAt?.let { vm.tc.minutesOfDay(java.time.Instant.ofEpochMilli(it)) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val finished = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    fun finish() { synchronized(WorkoutDrafts) { finished.set(true); WorkoutDrafts.clear(ctx) }; close() }
+    fun leave() { if (existing == null && timerStartedAt != null) confirmDiscard = true else finish() }
+    if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },
+        title = { Text("Discard this workout?") }, text = { Text("Your sets and timer won't be saved.") },
+        confirmButton = { TextButton(onClick = { confirmDiscard = false; finish() }) { Text("Discard", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep logging") } })
 
     fun load(p: WorkoutPreset) {
         presetId = p.id; name = p.name; minutes = p.defaultMinutes; cat = p.category; outdoor = p.outdoor; saveToPreset = false
         sets.clear(); sets.addAll(WorkoutLogging.plannedSets(p, plan, vm.exercises, vm.tc.now(), before = date))
     }
     LaunchedEffect(Unit) {
-        if (presetId != null) return@LaunchedEffect
-        if (existing == null && scheduled != null) {
-            WorkoutLogging.presetFor(scheduled.name, plan)?.let { load(it) }
-            start = scheduled.startMinutes; minutes = scheduled.minutes; intensity = scheduled.intensity
-        } else if (existing != null) {
-            val p = WorkoutLogging.presetFor(existing.name, plan)
-            // A session checked off as "Done" from the day view has no sets yet — preload it so it can be filled in.
-            if (p != null && existing.sets.isEmpty()) { val keepMinutes = existing.minutes; load(p); minutes = keepMinutes }
-            else if (p != null) presetId = p.id
+        if (draft == null && presetId == null) {
+            if (existing == null && scheduled != null) {
+                WorkoutLogging.presetFor(scheduled.name, plan)?.let { load(it) }
+                start = scheduled.startMinutes; minutes = scheduled.minutes; intensity = scheduled.intensity
+            } else if (existing != null) {
+                val p = WorkoutLogging.presetFor(existing.name, plan)
+                // A session checked off as "Done" from the day view has no sets yet — preload it so it can be filled in.
+                if (p != null && existing.sets.isEmpty()) { val keepMinutes = existing.minutes; load(p); minutes = keepMinutes }
+                else if (p != null) presetId = p.id
+            }
+        }
+        // Save the in-progress workout to disk on every change so it survives the app being killed.
+        fun snapshot() = WorkoutDraft(date.toString(), editId, name, minutes, cat.name, intensity.name, start, outdoor, presetId,
+            saveToPreset, timerStartedAt, sets.map { DraftSet.of(it) })
+        val initial = snapshot()
+        snapshotFlow { snapshot() }.collect { d ->
+            if (d != initial || d.timerStartedAt != null || draft != null)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { synchronized(WorkoutDrafts) { if (!finished.get()) WorkoutDrafts.save(ctx, d) } }
         }
     }
     if (picking) { ExercisePicker(vm, g, { picking = false }) { n -> sets.add(SetLog(exerciseName = n, setIndex = 0, reps = 10, createdAt = vm.tc.now())); picking = false }; return }
 
     val preset = presetId?.let { id -> plan.presets.firstOrNull { it.id == id } }
     val exerciseOrder = sets.map { it.exerciseName }.distinctBy { it.lowercase() }
-    Scaffold(topBar = { BackTopBar(if (existing == null) "Log workout" else "Edit workout", close) }) { pad ->
+    Scaffold(topBar = { BackTopBar(if (existing == null) "Log workout" else "Edit workout", { leave() }) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                SteadyCard(tint = Tints.workout) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Timer, null, tint = Tints.workout); Spacer(Modifier.width(8.dp))
+                        if (elapsedMs != null) {
+                            Column(Modifier.weight(1f)) {
+                                Text(elapsedText(elapsedMs), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Dim("Started ${ClockText.format(timedStart() ?: start)} · saves as the workout's length")
+                            }
+                            TextButton(onClick = { minutes = timedMinutes() ?: minutes; start = timedStart() ?: start; timerStartedAt = null }) { Text("Stop") }
+                        } else {
+                            Dim("Time this workout", Modifier.weight(1f))
+                            TextButton(onClick = { timerStartedAt = System.currentTimeMillis() }) { Text("Start timer") }
+                        }
+                    }
+                }
+            }
             item {
                 Text("From a built workout")
                 ChoiceChips(plan.presets.filter { !it.isRestDay }, preset, { it.name }) { p -> load(p) }
@@ -413,8 +463,10 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
             item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true) }
             item { ChoiceChips(WorkoutCategory.entries, cat, { it.label }) { cat = it } }
             item { ChoiceChips(WorkoutIntensity.entries, intensity, { it.label }) { intensity = it }; Dim(intensity.cue) }
-            item { Stepper("Length", "$minutes min", { if (minutes > 5) minutes -= 5 }, { minutes += 5 }) }
-            item { Stepper("Started", ClockText.format(start), { start = (start - 15).coerceAtLeast(0) }, { start = (start + 15).coerceAtMost(1439) }) }
+            item { Stepper("Length", "${timedMinutes() ?: minutes} min", { minutes = timedMinutes() ?: minutes; timerStartedAt = null; if (minutes > 5) minutes -= 5 },
+                { minutes = timedMinutes() ?: minutes; timerStartedAt = null; minutes += 5 }) }
+            item { Stepper("Started", ClockText.format(timedStart() ?: start), { start = timedStart() ?: start; timerStartedAt = null; start = (start - 15).coerceAtLeast(0) },
+                { start = timedStart() ?: start; timerStartedAt = null; start = (start + 15).coerceAtMost(1439) }) }
             item { LabeledSwitch("Outdoor", outdoor, { outdoor = it }) }
             item { SectionHeader("Exercises", Icons.Default.FitnessCenter, trailing = { TextButton(onClick = { picking = true }) { Text("Add exercise") } }) }
             exerciseOrder.forEach { exName ->
@@ -443,30 +495,37 @@ fun LogWorkoutScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, editId: 
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (existing != null) OutlinedButton(onClick = { vm.mutatePlan { p, _ -> p.dayLog(date)?.workouts?.removeAll { it.id == existing.id } }; close() }, Modifier.weight(1f)) { Text("Delete") }
+                    if (existing != null) OutlinedButton(onClick = { vm.mutatePlan { p, _ -> p.dayLog(date)?.workouts?.removeAll { it.id == existing.id } }; finish() }, Modifier.weight(1f)) { Text("Delete") }
                     Button(enabled = name.isNotBlank(), modifier = Modifier.weight(1f), onClick = {
                         // Renumber per exercise so set order matches what's on screen.
                         val counters = mutableMapOf<String, Int>()
                         val final = sets.filter { it.reps > 0 }.map { s -> val k = s.exerciseName.lowercase(); val n = counters.getOrDefault(k, 0); counters[k] = n + 1
                             s.copy(setIndex = n) }
                         val writeBack = saveToPreset && preset != null
+                        val length = timedMinutes() ?: minutes; val startedAt = timedStart() ?: start
                         val sessionKey = scheduled?.takeIf { preset != null && it.name.equals(preset.name, true) && name.trim().equals(it.name.trim(), true) }?.skipKey
                         vm.mutatePlan { p, _ ->
                             val d = p.ensureDay(date)
-                            val w = existing?.let { e -> d.workouts.firstOrNull { it.id == e.id } } ?: WorkoutLog(name = name.trim(), minutes = minutes, createdAt = vm.tc.now()).also { d.workouts.add(it) }
-                            w.name = name.trim(); w.minutes = minutes; w.category = cat; w.intensity = intensity; w.outdoor = outdoor
-                            w.startHour = start / 60; w.startMinute = start % 60
+                            val w = existing?.let { e -> d.workouts.firstOrNull { it.id == e.id } } ?: WorkoutLog(name = name.trim(), minutes = length, createdAt = vm.tc.now()).also { d.workouts.add(it) }
+                            w.name = name.trim(); w.minutes = length; w.category = cat; w.intensity = intensity; w.outdoor = outdoor
+                            w.startHour = startedAt / 60; w.startMinute = startedAt % 60
                             if (existing == null && sessionKey != null && !d.isCheckedOff(scheduled!!)) w.scheduledKey = sessionKey
                             w.sets.clear(); w.sets.addAll(final)
                             if (writeBack) p.presets.firstOrNull { it.id == preset!!.id }?.let { WorkoutLogging.saveToPreset(it, final) }
                         }
                         if (writeBack) vm.messages.post("Saved new targets to ${preset!!.name}")
-                        close()
+                        finish()
                     }) { Text("Save") }
                 }
             }
         }
     }
+}
+
+/** 4:07 or 1:02:45 — time since the workout timer started. */
+private fun elapsedText(ms: Long): String {
+    val t = ms / 1000; val h = t / 3600; val m = (t % 3600) / 60; val sec = t % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
 /** "135×8", "W 95×10", "D 95×12", "8F" — a set in one short token. */

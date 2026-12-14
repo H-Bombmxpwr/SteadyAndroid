@@ -101,6 +101,13 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         }
         if (!s.placeholderCleanupDone) vm.updateSettings { it.copy(placeholderCleanupDone = true) }
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        // Android killed the app mid-workout: reopen Log workout with everything entered so far.
+        if (overlays.isEmpty() && link == null) com.hunter.steady.data.WorkoutDrafts.load(ctx)?.let { d ->
+            runCatching { d.localDate }.getOrNull()?.let { overlays.add(Overlay.LogWorkout(it, d.editId)) }
+        }
+    }
     LaunchedEffect(link) {
         when (link) {
             "log-food" -> overlays.reset(Overlay.AddFood(vm.today))

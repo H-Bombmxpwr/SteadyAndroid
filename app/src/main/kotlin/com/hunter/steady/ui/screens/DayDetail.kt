@@ -149,6 +149,13 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
             selected.clear(); transfer = null
         }
     }
+    var savingMeal by remember { mutableStateOf(false) }
+    if (savingMeal) {
+        // Only the checked foods, in the order they were eaten; files under their meal when they all share one.
+        val picked = day.foods.filter { it.id in selected }.sortedBy { it.occurredAt }
+        val meals = picked.map { it.meal }.distinct()
+        SaveMealDialog(vm, g, picked, meals.singleOrNull()) { saved -> savingMeal = false; if (saved) selected.clear() }
+    }
     if (confirmDelete) {
         val picked = day.foods.filter { it.id in selected }
         AlertDialog(onDismissRequest = { confirmDelete = false },
@@ -172,11 +179,19 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                     }
                     TextButton(onClick = { selected.clear() }) { Text("Cancel") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { transfer = false }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.DriveFileMove, null); Text(" Move") }
-                    OutlinedButton(onClick = { transfer = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.ContentCopy, null); Text(" Copy") }
-                    Button(onClick = { confirmDelete = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Icon(Icons.Default.Delete, null); Text(" Delete") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    @Composable fun RowScope.Action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+                        val pad = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                        val body: @Composable RowScope.() -> Unit = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(icon, null, Modifier.size(20.dp)); Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) } }
+                        if (danger) Button(onClick, Modifier.weight(1f), contentPadding = pad,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), content = body)
+                        else OutlinedButton(onClick, Modifier.weight(1f), contentPadding = pad, content = body)
+                    }
+                    Action("Move", Icons.Default.DriveFileMove) { transfer = false }
+                    Action("Copy", Icons.Default.ContentCopy) { transfer = true }
+                    Action("Save meal", Icons.Default.BookmarkAdd) { savingMeal = true }
+                    Action("Delete", Icons.Default.Delete, danger = true) { confirmDelete = true }
                 }
             }
         }
@@ -238,22 +253,7 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
                             }
                             var menu by remember { mutableStateOf(false) }
                             var naming by remember { mutableStateOf(false) }
-                            if (naming) {
-                                val dup = SavedMeals.duplicateOf(g, foods)
-                                if (dup != null) AlertDialog(onDismissRequest = { naming = false }, title = { Text("Already saved") },
-                                    text = { Text("These foods are already saved as \"${dup.name}\". Log it from Add food → Saved meals.") },
-                                    confirmButton = { TextButton(onClick = { naming = false }) { Text("OK") } })
-                                else NameDialog(title = "Save as meal", initial = SavedMeals.uniqueName(g, m?.label ?: "Meal"), confirm = "Save",
-                                    detail = foods.joinToString(", ") { it.name }, onDismiss = { naming = false }) { name ->
-                                    naming = false
-                                    vm.mutate { graph ->
-                                        if (SavedMeals.duplicateOf(graph, foods) != null) return@mutate
-                                        val sm = SavedMeal(name = name, createdAt = vm.tc.now(), defaultMeal = m); sm.ensureUID()
-                                        foods.forEachIndexed { i, f -> sm.items.add(SavedMealItem.of(f, i)) }; graph.savedMeals.add(sm)
-                                    }
-                                    vm.messages.post("Saved \"$name\" to Saved meals")
-                                }
-                            }
+                            if (naming) SaveMealDialog(vm, g, foods, m) { naming = false }
                             Box { IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Meal options") }
                                 DropdownMenu(menu, { menu = false }) {
                                     DropdownMenuItem({ Text("Save as meal") }, onClick = { menu = false; naming = true })
@@ -582,5 +582,24 @@ private fun DayBreakdown(day: DayLog, t: DailyTargets) {
             }
         }
         if (day.foods.any { it.partialNutrition }) Dim("Some foods didn't list every nutrient, so these totals may run low.", Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Name and save [foods] as a reusable Saved meal (or point at the one that already has exactly these foods). */
+@Composable
+private fun SaveMealDialog(vm: AppViewModel, g: SteadyGraph, foods: List<FoodLog>, meal: Meal?, done: (saved: Boolean) -> Unit) {
+    val dup = SavedMeals.duplicateOf(g, foods)
+    if (dup != null) AlertDialog(onDismissRequest = { done(false) }, title = { Text("Already saved") },
+        text = { Text("These foods are already saved as \"${dup.name}\". Log it from Add food → Saved meals.") },
+        confirmButton = { TextButton(onClick = { done(false) }) { Text("OK") } })
+    else NameDialog(title = "Save as meal", initial = SavedMeals.uniqueName(g, meal?.label ?: "Meal"), confirm = "Save",
+        detail = foods.joinToString(", ") { it.name } + " · ${foods.sumOf { it.calories }} cal", onDismiss = { done(false) }) { name ->
+        vm.mutate { graph ->
+            if (SavedMeals.duplicateOf(graph, foods) != null) return@mutate
+            val sm = SavedMeal(name = name, createdAt = vm.tc.now(), defaultMeal = meal); sm.ensureUID()
+            foods.forEachIndexed { i, f -> sm.items.add(SavedMealItem.of(f, i)) }; graph.savedMeals.add(sm)
+        }
+        vm.messages.post("Saved \"$name\" to Saved meals")
+        done(true)
     }
 }
