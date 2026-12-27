@@ -58,7 +58,7 @@ Long-press the app icon for supported shortcuts, including opening today and qui
 
 ## Reminders and ongoing status
 
-**Settings → Reminders & status** controls local reminders and an optional ongoing status notification. Allow notifications in Android settings if prompted. Battery restrictions and Doze can delay scheduled work.
+**Settings → Reminders & status** controls local reminders and an optional ongoing status notification. Allow notifications in Android settings if prompted. For on-time delivery, also tap **Allow on-time reminders** (Android's "Alarms & reminders" access); without it Android may hold them back, sometimes by an hour or so. Do Not Disturb silences reminders, and force-stopping Steady pauses them until you open it again.
 
 The ongoing notification is the Android alternative to the iPhone Live Activity. It does not require a remote push server. Lock-screen visibility follows your Android notification settings.
 

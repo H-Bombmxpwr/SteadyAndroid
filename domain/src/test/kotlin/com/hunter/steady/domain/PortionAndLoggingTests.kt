@@ -46,6 +46,42 @@ class PortionTests {
         assertEquals(1.6, Portions.convert(45.0, PortionUnit.GRAM, PortionUnit.OUNCE, s), 1e-9)
     }
 
+    private fun reopen(log: FoodLog, remembered: PortionUnit? = null): Pair<PortionUnit, Double>? {
+        val item = FoodItem.from(log)
+        return Portions.lastPortion(log, Portions.units(item.serving, item.servingOnly), item.serving, remembered)
+    }
+
+    @Test fun pickerReopensOnTheLastLoggedAmount() {
+        val oz = Portions.LoggedUnit("oz", Portions.GRAMS_PER_OUNCE)
+        fun log(grams: Double, unit: Portions.LoggedUnit?) = FoodLog(name = "Cheez-it", calories = 213, proteinGrams = 3, grams = grams, createdAt = T.now,
+            portionUnit = unit?.label, portionUnitGrams = unit?.grams)
+        assertEquals(PortionUnit.OUNCE to 1.5, reopen(log(42.5, oz)))
+        assertEquals(PortionUnit.OUNCE to 1.5, reopen(log(42.5, null), PortionUnit.OUNCE)) // unit only remembered by name
+        assertEquals(PortionUnit.GRAM to 42.5, reopen(log(42.5, null), PortionUnit.GRAM))
+        assertEquals(PortionUnit.SERVING to 1.0, reopen(log(42.5, null)))
+        assertEquals(PortionUnit.CUP to 1.0 / 3, reopen(log(60.0, Portions.LoggedUnit("cup", 180.0))))
+        assertNull(reopen(FoodLog(name = "Mystery bar", calories = 210, proteinGrams = 12, createdAt = T.now)))
+    }
+
+    @Test fun foodsLoggedByThePieceReopenAsPieces() {
+        val log = FoodLog(name = "Tortilla", calories = 280, proteinGrams = 8, grams = 90.0, createdAt = T.now, portionUnit = "tortilla", portionUnitGrams = 45.0)
+        val item = FoodItem.from(log)
+        assertEquals("tortilla", Portions.unitLabel(PortionUnit.SERVING, item.serving))
+        assertEquals(PortionUnit.SERVING to 2.0, reopen(log))
+        assertEquals(280, item.calories(90.0))
+        log.portionUnit = "serving"
+        assertEquals("serving", Portions.unitLabel(PortionUnit.SERVING, FoodItem.from(log).serving))
+        assertEquals(PortionUnit.SERVING to 2.0, reopen(log))
+    }
+
+    @Test fun lastLoggedIsTheNewestEntryByName() {
+        val plan = T.plan()
+        plan.ensureDay(T.today).foods.add(FoodLog(name = "cheez-it ", calories = 213, proteinGrams = 3, grams = 42.5, createdAt = T.now))
+        plan.ensureDay(T.today.minusDays(1)).foods.add(FoodLog(name = "Cheez-it", calories = 100, proteinGrams = 1, grams = 20.0, createdAt = T.now.minusSeconds(86400)))
+        assertEquals(42.5, plan.lastLogged("Cheez-it")!!.grams!!, 0.0)
+        assertNull(plan.lastLogged("Goldfish"))
+    }
+
     @Test fun relogOfServingOnlyEntryKeepsNoGrams() {
         val log = FoodLog(name = "Mystery bar", calories = 210, proteinGrams = 12, createdAt = T.now)
         val item = FoodItem.from(log)

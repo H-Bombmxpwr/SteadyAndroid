@@ -103,6 +103,24 @@ object Portions {
         return if (PortionUnit.SERVING in units) PortionUnit.SERVING else PortionUnit.GRAM
     }
 
+    /**
+     * The portion you logged last time, for the picker to open on: 1.5 oz of Cheez-Its comes back as 1.5 oz. Uses the
+     * unit the entry was logged in, else the usual [defaultUnit]. Null when the entry has no weight to go by.
+     */
+    fun lastPortion(last: FoodLog, units: List<PortionUnit>, serving: Serving?, remembered: PortionUnit?): Pair<PortionUnit, Double>? {
+        val g = last.grams?.takeIf { it > 0 } ?: return null
+        val unit = last.portionUnit?.let { l -> units.firstOrNull { unitLabel(it, serving) == l } } ?: defaultUnit(last.name, units, remembered)
+        val per = grams(1.0, unit, serving)?.takeIf { it > 0 } ?: return null
+        return unit to tidy(g / per)
+    }
+
+    /** 1.4991 → 1.5, 0.333 → exactly ⅓ (so its chip lights up); amounts too small to round stay as they are. */
+    private fun tidy(v: Double): Double {
+        val whole = kotlin.math.floor(v)
+        listOf(1.0 / 3, 2.0 / 3).forEach { if (kotlin.math.abs(v - whole - it) < 0.005) return whole + it }
+        return (Math.round(v * 100) / 100.0).takeIf { it > 0 } ?: v
+    }
+
     /** Amount shown when switching units, so 1 tortilla (45 g) becomes 45 g, not a reset to 100 g. */
     fun convert(amount: Double, from: PortionUnit, to: PortionUnit, serving: Serving?): Double {
         val g = grams(amount, from, serving) ?: return defaultAmount(to)

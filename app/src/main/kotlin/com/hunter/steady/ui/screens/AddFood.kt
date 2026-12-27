@@ -93,7 +93,7 @@ fun AddFoodScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, initialMeal
                 FoodPath.SEARCH -> SearchPath(vm, g, onItems = onItems, onDescribe = { path = FoodPath.DESCRIBE },
                     onLogSaved = { sm, servings -> log(sm.makeLogs(servings, meal, vm.tc.now())) }, onRelog = { f -> log(listOf(f.copyLog().also { it.createdAt = vm.tc.now(); it.eatenAt = null; it.planningOpID = null; it.favorite = false })) }) { item, grams, unit ->
                     log(listOf(item.toLog(grams, meal, "off", vm.tc.now(), unit))) }
-                FoodPath.SCAN -> BarcodePath(vm) { item, grams, unit -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now(), unit))) }
+                FoodPath.SCAN -> BarcodePath(vm, plan) { item, grams, unit -> log(listOf(item.toLog(grams, meal, "barcode", vm.tc.now(), unit))) }
                 FoodPath.DESCRIBE -> DescribePath(vm, onItems)
                 FoodPath.PHOTO -> PhotoPath(vm, onItems)
                 FoodPath.RECIPE -> RecipePath(vm, g, onItems)
@@ -218,7 +218,7 @@ private fun SearchPath(vm: AppViewModel, g: SteadyGraph, onItems: (List<MealItem
         }
     }
     val p = picked
-    if (p != null) { PortionPicker(p, onCancel = { picked = null }) { grams, unit -> onLog(p, grams, unit) }; return }
+    if (p != null) { PortionPicker(p, plan.lastLogged(p.name), onCancel = { picked = null }) { grams, unit -> onLog(p, grams, unit) }; return }
     val pm = pickedMeal
     if (pm != null) { SavedMealPortion(pm, onBack = { pickedMeal = null }) { servings -> onLogSaved(pm, servings) }; return }
 
@@ -340,18 +340,23 @@ fun fmtAmount(v: Double): String {
 }
 
 /**
- * Portion picker with units. Opens in ONE SERVING when the food has one ("1 tortilla (45 g)"), otherwise in the unit
+ * Portion picker with units. Opens on the portion you logged [last] time. For a new food: ONE SERVING when the food has one ("1 tortilla (45 g)"), otherwise in the unit
  * you used last time for this food (meat in oz, rice in cups…). Switching units converts the amount. Always logs grams.
  */
 @Composable
-fun PortionPicker(item: FoodItem, onCancel: () -> Unit, onLog: (grams: Double, unit: Portions.LoggedUnit?) -> Unit) {
+fun PortionPicker(item: FoodItem, last: FoodLog?, onCancel: () -> Unit, onLog: (grams: Double, unit: Portions.LoggedUnit?) -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onCancel)
     val ctx = LocalContext.current
     val memory = remember { UnitMemory(ctx) }
     val serving = remember(item) { item.serving }
     val units = remember(item) { Portions.units(serving, item.servingOnly) }
-    var unit by remember(item) { mutableStateOf(Portions.defaultUnit(item.name, units, memory.get(item.name))) }
-    var amount by remember(item) { mutableStateOf<Double?>(Portions.defaultAmount(unit)) }
+    val start = remember(item) {
+        val remembered = memory.get(item.name)
+        last?.let { Portions.lastPortion(it, units, serving, remembered) }
+            ?: Portions.defaultUnit(item.name, units, remembered).let { it to Portions.defaultAmount(it) }
+    }
+    var unit by remember(item) { mutableStateOf(start.first) }
+    var amount by remember(item) { mutableStateOf<Double?>(start.second) }
     // Scrolls on its own so the Amount field can always be brought into view above the keyboard.
     SteadyCard(Modifier.verticalScroll(rememberScrollState())) {
         Text(item.name, fontWeight = FontWeight.Bold)

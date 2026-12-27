@@ -45,7 +45,9 @@ data class AppSettings(
     val widgetButtons: String = "",
     val proteinTap: String = "logFood",
     val onboardingAiSkipped: Boolean = false,
-)
+) {
+    val anyReminder get() = remindersWeighIn || remindersWater || remindersStreak || remindersWorkouts || remindersSupplements
+}
 
 class SettingsStore(private val context: Context) {
     private object K {

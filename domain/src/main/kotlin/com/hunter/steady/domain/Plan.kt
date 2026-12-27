@@ -120,6 +120,12 @@ class Plan(
 
     fun dayLog(date: LocalDate): DayLog? = days.firstOrNull { it.date == date }
 
+    /** The most recent entry for a food, by name. */
+    fun lastLogged(name: String): FoodLog? {
+        val key = name.trim().lowercase()
+        return days.sortedByDescending { it.date }.firstNotNullOfOrNull { d -> d.foods.filter { it.name.trim().lowercase() == key }.maxByOrNull { it.occurredAt } }
+    }
+
     /** `ensureDay(plan:date:)` — never creates a second DayLog for one date. */
     fun ensureDay(date: LocalDate): DayLog = dayLog(date) ?: DayLog(date = date).also { days.add(it) }
 
