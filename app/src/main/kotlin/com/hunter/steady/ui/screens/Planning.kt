@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -20,24 +21,24 @@ import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.*
 import kotlinx.serialization.json.*
 
-private enum class PTab(val label: String) { PLAN("Plan meals"), GROCERIES("Groceries"), PREP("Prep & leftovers"), LIBRARY("Saved & recipes"), DISCOVER("Discover") }
+enum class PlanningTab(val label: String) { PLAN("Plan meals"), GROCERIES("Groceries"), PREP("Prep & leftovers"), LIBRARY("Saved meals & recipes"), DISCOVER("Discover") }
 
 /** Food menu hub (Day Plan → Food). Recipe library and bundled Discover catalog. */
 @Composable
-fun PlanningScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) {
-    var tab by remember { mutableStateOf(PTab.PLAN) }
+fun PlanningScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit, start: PlanningTab = PlanningTab.PLAN) {
+    var tab by rememberSaveable { mutableStateOf(start) }
     var editing by remember { mutableStateOf<SavedMeal?>(null) }
     val e = editing
     if (e != null) { RecipeEditor(vm, e) { editing = null }; return }
-    Scaffold(topBar = { BackTopBar("Meals & recipes", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("Meals & recipes", close) }) { pad ->
         Column(Modifier.padding(pad)) {
-            ScrollableTabRow(tab.ordinal, edgePadding = 8.dp) { PTab.entries.forEach { t -> Tab(t == tab, { tab = t }, text = { Text(t.label) }) } }
+            TextTabs(PlanningTab.entries, tab, { it.label }, Modifier.padding(horizontal = 16.dp)) { tab = it }
             when (tab) {
-                PTab.PLAN -> PlanMeals(vm, g)
-                PTab.GROCERIES -> Groceries(vm, g)
-                PTab.PREP -> PrepAndLeftovers(vm, g)
-                PTab.LIBRARY -> Library(vm, g) { editing = it }
-                PTab.DISCOVER -> Discover(vm)
+                PlanningTab.PLAN -> PlanMeals(vm, g)
+                PlanningTab.GROCERIES -> Groceries(vm, g)
+                PlanningTab.PREP -> PrepAndLeftovers(vm, g)
+                PlanningTab.LIBRARY -> Library(vm, g) { editing = it }
+                PlanningTab.DISCOVER -> Discover(vm)
             }
         }
     }
@@ -69,7 +70,7 @@ private fun RecipeEditor(vm: AppViewModel, m: SavedMeal, close: () -> Unit) {
     var fatPer by remember { mutableStateOf<Double?>(m.factsPerServing.fatGrams.takeIf { m.items.isNotEmpty() }) }
     var freezes by remember { mutableStateOf(m.freezes ?: false) }
     val isNew = m.items.isEmpty() && m.name.isEmpty()
-    Scaffold(topBar = { BackTopBar(if (isNew) "New recipe" else "Recipe", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar(if (isNew) "New recipe" else "Recipe", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }) }
             item { Stepper("Makes", "${fmt(servings, 2)} servings", { servings = maxOf(0.25, servings - 1) }, { servings = minOf(48.0, servings + 1) }) }

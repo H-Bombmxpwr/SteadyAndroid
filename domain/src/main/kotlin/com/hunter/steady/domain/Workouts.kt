@@ -137,18 +137,21 @@ object Progression {
 
     fun defaultIncrement(exercise: Exercise?): Double {
         val lower = setOf("quadriceps", "glutes", "hamstrings", "adductors", "abductors")
+        // 10 lb / 5 lb, or 5 kg / 2.5 kg.
+        val kilos = Units.use.weight == WeightUnit.KG
+        val small = if (kilos) Units.storedWeight(2.5) else 5.0; val large = if (kilos) Units.storedWeight(5.0) else 10.0
         val muscles = exercise?.m
-        if (muscles.isNullOrEmpty()) return 5.0
-        return if (muscles.any { it in lower }) 10.0 else 5.0
+        if (muscles.isNullOrEmpty()) return small
+        return if (muscles.any { it in lower }) large else small
     }
 
-    private fun f(v: Double) = formatSwiftNumber(v)
+    private fun f(v: Double) = Units.lift(v)
 
     fun suggest(sets: Int, reps: Int, weight: Double?, increment: Double, range: IntRange? = null,
                 dropToBottom: Boolean = true, last: Session?): Suggestion {
         val weighted = (weight ?: 0.0) > 0
         if (last == null) return Suggestion(Verdict.NoHistory, weight, reps, "Log this exercise once to get a suggestion.")
-        val atWeight = last.working.filter { !weighted || (it.weight ?: 0.0) >= (weight ?: 0.0) }
+        val atWeight = last.working.filter { !weighted || (it.weight ?: 0.0) >= (weight ?: 0.0) - 0.02 }
         val hit = atWeight.count { it.reps >= reps }
         if (range != null && hit >= sets) {
             val counted = atWeight.map { it.reps }.sortedDescending().take(sets)
@@ -156,23 +159,23 @@ object Progression {
             if (achieved >= range.last) {
                 if (!weighted || weight == null) return Suggestion(Verdict.Ready, weight, range.last,
                     "Every set at the top of ${range.first}–${range.last} — time for a harder variation or some added weight.")
-                val next = weight + increment
+                val next = Units.tidyLift(weight + increment)
                 val r = if (dropToBottom) range.first else reps
                 val tail = if (dropToBottom) ", back to ${range.first} reps" else ""
-                return Suggestion(Verdict.Ready, next, r, "Every set hit ${range.last} at ${f(weight)} lb — go to ${f(next)} lb$tail.")
+                return Suggestion(Verdict.Ready, next, r, "Every set hit ${range.last} at ${f(weight)} — go to ${f(next)}$tail.")
             }
             val nextReps = minOf(range.last, maxOf(reps, achieved) + 1)
-            val at = if (weighted) " at ${f(weight!!)} lb" else ""
+            val at = if (weighted) " at ${f(weight!!)}" else ""
             return Suggestion(Verdict.Ready, weight, nextReps, "Every set hit $achieved$at — aim for ${sets}×$nextReps next, working up to ${range.last}.")
         }
         if (hit >= sets) {
             if (weighted && weight != null) {
-                val next = weight + increment
-                return Suggestion(Verdict.Ready, next, reps, "Hit all ${sets}×$reps at ${f(weight)} lb — go to ${f(next)} lb.")
+                val next = Units.tidyLift(weight + increment)
+                return Suggestion(Verdict.Ready, next, reps, "Hit all ${sets}×$reps at ${f(weight)} — go to ${f(next)}.")
             }
             return Suggestion(Verdict.Ready, weight, reps + 1, "Hit all ${sets}×$reps — add a rep: ${sets}×${reps + 1}.")
         }
-        val at = if (weighted) " at ${f(weight!!)} lb" else ""
+        val at = if (weighted) " at ${f(weight!!)}" else ""
         return Suggestion(Verdict.NotYet(hit), weight, reps, "$hit of $sets sets hit $reps reps$at last time — stay here until they all do.")
     }
 
@@ -194,7 +197,8 @@ object Progression {
 
 enum class WidgetMetric(val raw: String, val label: String) {
     CALORIES("calories", "Calories"), PROTEIN("protein", "Protein"), WATER("water", "Water"),
-    CARBS("carbs", "Carbs"), WORKOUT("workout", "Workout"), WEIGHT("weight", "Weight");
+    CARBS("carbs", "Carbs"), WORKOUT("workout", "Workout"), WEIGHT("weight", "Weight"),
+    NEXT("next", "Next up"), SLEEP("sleep", "Sleep");
     companion object { fun from(raw: String?) = entries.firstOrNull { it.raw == raw } }
 }
 
@@ -211,7 +215,7 @@ enum class WidgetAction(val raw: String, val label: String, val shortLabel: Stri
 
 object WidgetLayout {
     const val BUTTON_CAPACITY = 3
-    val DEFAULT_BUTTONS = listOf(WidgetAction.LOG_FOOD, WidgetAction.TODAY, WidgetAction.LOG_WATER)
+    val DEFAULT_BUTTONS = listOf(WidgetAction.LOG_FOOD, WidgetAction.DAY_PLAN, WidgetAction.LOG_WATER)
     const val PROTEIN_BUTTON_CAPACITY = 2
     val DEFAULT_PROTEIN_BUTTONS = listOf(WidgetAction.LOG_FOOD, WidgetAction.TODAY)
     val proteinTapChoices get() = WidgetAction.entries.filter { it.url != null }
@@ -239,6 +243,15 @@ object WidgetLayout {
         return if (picked.isEmpty()) DEFAULT_BUTTONS else picked.take(BUTTON_CAPACITY)
     }
 
+    /** [metric] put in slot [at] of [current]; one that's already showing swaps places with what was there. */
+    fun placing(metric: WidgetMetric, at: Int, current: List<WidgetMetric>): List<WidgetMetric> {
+        if (at !in current.indices) return current
+        val out = current.toMutableList(); val was = out.indexOf(metric)
+        if (was >= 0) out[was] = out[at]
+        out[at] = metric
+        return out
+    }
+
     fun proteinTap(raw: String?): WidgetAction = WidgetAction.from(raw)?.takeIf { it.url != null } ?: WidgetAction.LOG_FOOD
     fun proteinButtons(custom: List<String>?): List<WidgetAction> {
         val picked = custom?.mapNotNull { WidgetAction.from(it) } ?: emptyList()
@@ -260,8 +273,8 @@ object WorkoutLogging {
             val w = if (s.verdict == Progression.Verdict.Ready) s.weight else ex.weightLbs
             // Last time's warm-ups come along as they were; the working sets are today's target.
             val warmups = last?.sets.orEmpty().filter { it.type == SetType.WARMUP }
-            warmups.mapIndexed { i, x -> SetLog(exerciseName = ex.name, setIndex = i, reps = x.reps, weightLbs = x.weight, createdAt = now, type = SetType.WARMUP) } +
-                (0 until maxOf(1, ex.sets)).map { i -> SetLog(exerciseName = ex.name, setIndex = warmups.size + i, reps = reps, weightLbs = w, createdAt = now) }
+            warmups.mapIndexed { i, x -> SetLog(exerciseName = ex.name, setIndex = i, reps = x.reps, weightLbs = x.weight, createdAt = now, type = SetType.WARMUP, superset = ex.superset) } +
+                (0 until maxOf(1, ex.sets)).map { i -> SetLog(exerciseName = ex.name, setIndex = warmups.size + i, reps = reps, weightLbs = w, createdAt = now, superset = ex.superset) }
         }
 
     /** The built workout matching a scheduled session's name, if any. */
@@ -280,29 +293,36 @@ object WorkoutLogging {
     }
 
     /** Human list of changes vs the workout ("Bench Press 3×8 @ 135 → 3×8 @ 140"); empty when nothing differs. */
-    fun changes(preset: WorkoutPreset, sets: List<SetLog>): List<String> {
+    fun changes(preset: WorkoutPreset, sets: List<SetLog>, rests: Map<String, Int?>? = null): List<String> {
         val byName = preset.exercises.associateBy { it.name.trim().lowercase() }
         return targetsFrom(sets).mapNotNull { t ->
             val ex = byName[t.name.trim().lowercase()]
-            fun txt(s: Int, r: Int, w: Double?) = "$s×$r" + (w?.takeIf { it > 0 }?.let { " @ ${formatSwiftNumber(it)} lb" } ?: "")
+            fun txt(s: Int, r: Int, w: Double?) = "$s×$r" + (w?.takeIf { it > 0 }?.let { " @ ${Units.lift(it)}" } ?: "")
             when {
                 ex == null -> "${t.name}: new, ${txt(t.sets, t.reps, t.weight)}"
                 ex.sets != t.sets || ex.reps != t.reps || (ex.weightLbs ?: 0.0) != (t.weight ?: 0.0) ->
                     "${t.name}: ${txt(ex.sets, ex.reps, ex.weightLbs)} → ${txt(t.sets, t.reps, t.weight)}"
+                (ex.superset == null) != (grouped(sets, t.name) == null) -> "${t.name}: ${if (ex.superset == null) "in a superset" else "out of its superset"}"
+                rests != null && rests[t.name.trim().lowercase()] != ex.restSeconds -> "${t.name}: rest changed"
                 else -> null
             }
         }
     }
 
+    private fun grouped(sets: List<SetLog>, name: String) = sets.firstOrNull { it.exerciseName.trim().equals(name.trim(), ignoreCase = true) }?.superset
+
     /** Make today's numbers the workout's new targets. Exercises skipped today are left as they were. */
-    fun saveToPreset(preset: WorkoutPreset, sets: List<SetLog>) {
+    fun saveToPreset(preset: WorkoutPreset, sets: List<SetLog>, rests: Map<String, Int?>? = null) {
         for (t in targetsFrom(sets)) {
             val ex = preset.exercises.firstOrNull { it.name.trim().equals(t.name.trim(), ignoreCase = true) }
-            if (ex == null) { preset.exercises.add(PresetExercise(name = t.name, orderIndex = (preset.exercises.maxOfOrNull { it.orderIndex } ?: -1) + 1, sets = t.sets, reps = t.reps, weightLbs = t.weight)); continue }
-            ex.sets = t.sets; ex.reps = t.reps; ex.weightLbs = t.weight
+            if (ex == null) { preset.exercises.add(PresetExercise(name = t.name, orderIndex = (preset.exercises.maxOfOrNull { it.orderIndex } ?: -1) + 1, sets = t.sets, reps = t.reps, weightLbs = t.weight, superset = grouped(sets, t.name), restSeconds = rests?.get(t.name.trim().lowercase()))); continue }
+            ex.sets = t.sets; ex.reps = t.reps; ex.weightLbs = t.weight; ex.superset = grouped(sets, t.name)
+            if (rests != null) ex.restSeconds = rests[t.name.trim().lowercase()]
             // Keep a rep range valid if today's reps went past it.
             val hi = ex.repRangeHigh; if (hi != null && t.reps > hi) ex.repRangeHigh = t.reps
             val lo = ex.repRangeLow; if (lo != null && t.reps < lo) ex.repRangeLow = t.reps
         }
+        val ordered = preset.orderedExercises
+        Superset.tidy(ordered.map { it.superset }).forEachIndexed { i, id -> ordered[i].superset = id }
     }
 }

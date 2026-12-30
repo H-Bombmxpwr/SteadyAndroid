@@ -29,12 +29,13 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.hunter.steady.domain.FoodItem
-import com.hunter.steady.domain.Plan
+import com.hunter.steady.domain.SteadyGraph
 import com.hunter.steady.domain.Portions
-import com.hunter.steady.platform.OpenFoodFacts
+import com.hunter.steady.platform.BarcodeLookup
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.Dim
 import com.hunter.steady.ui.components.EmptyState
+import com.hunter.steady.ui.components.PrimaryButton
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -43,21 +44,24 @@ import java.util.concurrent.atomic.AtomicBoolean
  * throttles analysis (latest frame only), and suppresses repeats of the same code.
  */
 @Composable
-fun BarcodePath(vm: AppViewModel, plan: Plan, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
-    val ctx = LocalContext.current
+fun BarcodePath(vm: AppViewModel, g: SteadyGraph, onEnter: (code: String, camera: Boolean, name: String) -> Unit, onLog: (FoodItem, Double, Portions.LoggedUnit?) -> Unit) {
+    val ctx = LocalContext.current; val plan = g.plan!!
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var code by remember { mutableStateOf<String?>(null) }
     var manual by remember { mutableStateOf("") }
     var item by remember { mutableStateOf<FoodItem?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    var missed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(code) {
         val c = code ?: return@LaunchedEffect
         status = "Looking up $c…"
-        status = try { OpenFoodFacts.lookup(c)?.let { item = it; null } ?: "No product found for $c. Try search or Custom." } catch (e: Exception) { e.message }
+        missed = null
+        status = try { BarcodeLookup.find(c, g)?.let { item = it; null } ?: "It isn't in Open Food Facts or USDA's list. Photograph the label once and Steady will know it next time.".also { missed = c } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { missed = c; "Couldn't reach the food databases. Photographing the label works without a connection." }
     }
     val found = item
-    if (found != null) { PortionPicker(found, plan.lastLogged(found.name), onCancel = { item = null; code = null }) { grams, unit -> onLog(found, grams, unit) }; return }
+    if (found != null) { PortionPicker(found, plan.lastLogged(found.name), onCancel = { item = null; code = null }, onFix = code?.let { c -> { onEnter(c, true, found.name) } }) { grams, unit -> onLog(found, grams, unit) }; return }
     if (!granted) {
         EmptyState("Camera access needed to scan", "Steady uses the camera only while this screen is open. You can also type the barcode number.", "Allow camera" to { ask.launch(Manifest.permission.CAMERA) })
     } else {
@@ -70,9 +74,10 @@ fun BarcodePath(vm: AppViewModel, plan: Plan, onLog: (FoodItem, Double, Portions
         }
     }
     status?.let { Text(it) }
+    missed?.let { c -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PrimaryButton("Photograph the label", Modifier.weight(1f)) { onEnter(c, true, "") }; OutlinedButton(onClick = { onEnter(c, false, "") }) { Text("Type it in") } } }
     OutlinedTextField(manual, { if (it.all(Char::isDigit) && it.length <= 14) manual = it }, Modifier.fillMaxWidth(), label = { Text("Or type the barcode") }, singleLine = true)
     Button(onClick = { code = manual }, enabled = manual.length in 6..14) { Text("Look up") }
-    Dim("Product data © Open Food Facts contributors, ODbL.")
+    Dim("Product data from Open Food Facts contributors (ODbL) and USDA FoodData Central.")
 }
 
 /**

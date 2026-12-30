@@ -145,7 +145,12 @@ class FoodLog(
      */
     var portionUnit: String? = null,
     var portionUnitGrams: Double? = null,
+    /** The session this was taken during ([TrainingSession.skipKey]), for workout fuel. Such a food belongs to no meal. */
+    var workoutKey: String? = null,
 ) {
+    /** Put it in a meal. Workout fuel moved to a meal stops being fuel. */
+    fun assignMeal(to: Meal?) { meal = to; if (to != null) workoutKey = null }
+
     /** Amount eaten in [portionUnit], when the log has both a weight and a unit. */
     val portionAmount: Double? get() {
         val g = grams?.takeIf { it > 0 } ?: return null
@@ -162,7 +167,7 @@ class FoodLog(
         eatenAt = tc.at(day, minutesOfDay)
     }
     fun copyLog(id: String = newId()) = FoodLog(id, name, calories, proteinGrams, grams, source, density, meal,
-        favorite, createdAt, eatenAt, planningOpID, partialNutrition, facts.copy(), portionUnit, portionUnitGrams)
+        favorite, createdAt, eatenAt, planningOpID, partialNutrition, facts.copy(), portionUnit, portionUnitGrams, workoutKey)
 }
 
 /**
@@ -184,9 +189,22 @@ class SetLog(
     var weightLbs: Double? = null,
     var createdAt: Instant,
     var type: SetType = SetType.NORMAL,
+    /** Shared by the exercises done back to back with this one. */
+    var superset: String? = null,
 ) {
-    fun copy(reps: Int = this.reps, weightLbs: Double? = this.weightLbs, setIndex: Int = this.setIndex, type: SetType = this.type) =
-        SetLog(id, exerciseName, setIndex, reps, weightLbs, createdAt, type)
+    fun copy(reps: Int = this.reps, weightLbs: Double? = this.weightLbs, setIndex: Int = this.setIndex, type: SetType = this.type, superset: String? = this.superset) =
+        SetLog(id, exerciseName, setIndex, reps, weightLbs, createdAt, type, superset)
+}
+
+/** What a watch measured during a workout, as far as the health provider passed it on. */
+data class RecordedStats(val calories: Int? = null, val miles: Double? = null, val heartRate: Int? = null) {
+    /** "5.2 mi · 148 bpm avg"; null when there's neither. */
+    val distanceAndHeartRate: String? get() {
+        val parts = mutableListOf<String>()
+        miles?.let { if (it > 0) parts.add(Units.distance(it)) }
+        heartRate?.let { if (it > 0) parts.add("$it bpm avg") }
+        return if (parts.isEmpty()) null else parts.joinToString(" · ")
+    }
 }
 
 class WorkoutLog(
@@ -203,7 +221,35 @@ class WorkoutLog(
     var healthKitID: String? = null,
     var scheduledKey: String? = null,
     val sets: MutableList<SetLog> = mutableListOf(),
+    /** What the watch measured, for logs that came from the health provider. */
+    var recordedCalories: Int? = null,
+    var recordedMiles: Double? = null,
+    var recordedHeartRate: Int? = null,
+    /** How it felt, 1 to 10, and a line about it. */
+    var effort: Int? = null,
+    var effortNote: String? = null,
 ) {
+    /** Null unless a device recorded this. */
+    val recorded: RecordedStats? get() = if (healthKitID == null) null else RecordedStats(recordedCalories, recordedMiles, recordedHeartRate)
+
+    /** "52 min · outdoors · 480 cal · 5.2 mi · 148 bpm avg" */
+    val summary: String get() {
+        val parts = mutableListOf("$minutes min")
+        if (outdoor) parts.add("outdoors")
+        recordedCalories?.let { parts.add("$it cal") }
+        recorded?.distanceAndHeartRate?.let { parts.add(it) }
+        return parts.joinToString(" · ")
+    }
+
+    /** Take on what a device measured, keeping anything it didn't. Returns whether that changed anything. */
+    fun fill(from: RecordedStats): Boolean {
+        val before = Triple(recordedCalories, recordedMiles, recordedHeartRate)
+        recordedCalories = recordedCalories ?: from.calories
+        recordedMiles = recordedMiles ?: from.miles
+        recordedHeartRate = recordedHeartRate ?: from.heartRate
+        return before != Triple(recordedCalories, recordedMiles, recordedHeartRate)
+    }
+
     fun minutesOfDay(zone: ZoneId): Int {
         startHour?.let { return it * 60 + (startMinute ?: 0) }
         val t = createdAt.atZone(zone); return t.hour * 60 + t.minute
@@ -230,7 +276,40 @@ class DayLog(
     val workouts: MutableList<WorkoutLog> = mutableListOf(),
     val foods: MutableList<FoodLog> = mutableListOf(),
     val photos: MutableList<PhotoEntry> = mutableListOf(),
+    /** The part of an ounce [waterOunces] can't hold, so 250 ml stays 250 ml. */
+    var waterExtra: Double = 0.0,
+    /** Meals and sessions dragged to another time today: "meal:lunch=780", "session:<skipKey>=1020". Read through [movedTime]. */
+    var movedTimesRaw: MutableList<String> = mutableListOf(),
+    /** The targets this day finished with ([SavedTargets]), as JSON. */
+    var targetsData: String? = null,
 ) {
+    /** Everything drunk, in ounces. */
+    val water: Double get() = waterOunces + waterExtra
+
+    /** Less than nothing takes some back. */
+    fun addWater(ounces: Double) {
+        val total = maxOf(0.0, water + ounces)
+        // Eight 250 ml glasses are 67.628 oz however they were added up.
+        waterOunces = kotlin.math.floor(total + 0.0001).toInt()
+        val rest = total - waterOunces
+        waterExtra = if (rest < 0.001) 0.0 else rest
+    }
+
+    /** Where a meal or session was dragged to, in minutes of the day. */
+    fun movedTime(key: String): Int? = movedTimesRaw.lastOrNull { it.startsWith("$key=") }?.drop(key.length + 1)?.toIntOrNull()
+
+    /** Move it for this day only; null puts it back. */
+    fun setMovedTime(key: String, to: Int?) {
+        movedTimesRaw.removeAll { it.startsWith("$key=") }
+        if (to != null) movedTimesRaw.add("$key=${to.coerceIn(0, 23 * 60 + 45)}")
+    }
+
+    /**
+     * Nothing at all recorded: no food, water, weight, workouts, photos, supplements, drinks, notes, quick-adds,
+     * or changes to the day's shape.
+     */
+    val isBlank: Boolean get() = !hasActivity && !hasDayShapeChanges && proteinGrams == 0 && caloriesEaten == 0 && wakeMinute == null
+
     val workoutMinutes get() = workouts.sumOf { it.minutes }
     val alcoholCalories get() = (standardDrinks * 98).roundToIntSwift()
     val foodCalories get() = foods.sumOf { it.calories }
@@ -239,13 +318,13 @@ class DayLog(
     val totalProtein get() = proteinGrams + foodProtein
 
     val hasActivity: Boolean
-        get() = weight != null || waterOunces > 0 || totalCalories > 0 || foods.isNotEmpty() ||
+        get() = weight != null || water > 0 || totalCalories > 0 || foods.isNotEmpty() ||
             workouts.isNotEmpty() || photos.isNotEmpty() || takenSupplements.isNotEmpty() ||
             standardDrinks > 0 || !(notes ?: "").isEmpty()
 
     val totalFacts: NutritionFacts get() = NutritionFacts().also { f -> foods.forEach { f.add(it.facts) } }
 
-    fun foods(meal: Meal?): List<FoodLog> = foods.filter { it.meal == meal }.sortedBy { it.occurredAt }
+    fun foods(meal: Meal?): List<FoodLog> = foods.filter { it.meal == meal && it.workoutKey == null }.sortedBy { it.occurredAt }
     fun calories(meal: Meal?) = foods(meal).sumOf { it.calories }
     fun protein(meal: Meal?) = foods(meal).sumOf { it.proteinGrams }
     fun facts(meal: Meal?) = NutritionFacts().also { f -> foods(meal).forEach { f.add(it.facts) } }
@@ -280,17 +359,17 @@ class DayLog(
     fun setWake(hour: Int?, minute: Int?) { wakeHour = hour; wakeMinute = minute }
 
     fun resetDayShape() {
-        wakeHour = null; wakeMinute = null; skippedMealsRaw.clear(); bigMealRaw = null; skippedWorkoutsRaw.clear()
+        wakeHour = null; wakeMinute = null; skippedMealsRaw.clear(); bigMealRaw = null; skippedWorkoutsRaw.clear(); movedTimesRaw.clear()
     }
 
-    val hasDayShapeChanges get() = wakeHour != null || skippedMealsRaw.isNotEmpty() || bigMealRaw != null || skippedWorkoutsRaw.isNotEmpty()
+    val hasDayShapeChanges get() = wakeHour != null || skippedMealsRaw.isNotEmpty() || bigMealRaw != null || skippedWorkoutsRaw.isNotEmpty() || movedTimesRaw.isNotEmpty()
 
     /**
      * `addFood(_:meal:at:)`. [atMinutes] is when it was actually eaten. A
      * backfilled day (not today) lands at the meal's usual time on its own day.
      */
     fun addFood(log: FoodLog, meal: Meal?, atMinutes: Int? = null, tc: TimeContext) {
-        if (meal != null) log.meal = meal
+        if (meal != null) log.assignMeal(meal)
         if (atMinutes != null) log.setEatenTime(atMinutes, date, tc)
         else if (date != tc.today()) {
             val typical = (log.meal ?: Meal.LUNCH).typicalMinutesOfDay
@@ -302,7 +381,7 @@ class DayLog(
     /** `appendFoods` — several foods, a minute apart, committed by the caller in one transaction. */
     fun appendFoods(logs: List<FoodLog>, meal: Meal?, atMinutes: Int? = null, tc: TimeContext) {
         logs.forEachIndexed { offset, log ->
-            if (meal != null) log.meal = meal
+            if (meal != null) log.assignMeal(meal)
             if (atMinutes != null) log.setEatenTime(atMinutes + offset, date, tc)
             else if (date != tc.today()) {
                 val typical = (log.meal ?: Meal.LUNCH).typicalMinutesOfDay + offset
@@ -329,7 +408,7 @@ class DayLog(
         val moving = foods.filter { it.id in ids }.sortedBy { it.occurredAt }
         val staying = foods(to).filter { it.id !in ids }
         val start = staying.lastOrNull()?.let { it.minutesOfDay(tc.zone) + 1 } ?: mealStartMinutes
-        moving.forEachIndexed { i, f -> f.meal = to; f.setEatenTime((start + i).coerceIn(0, 1439), date, tc) }
+        moving.forEachIndexed { i, f -> f.assignMeal(to); f.setEatenTime((start + i).coerceIn(0, 1439), date, tc) }
     }
 
     fun removeFood(id: String) { foods.removeAll { it.id == id } }
@@ -347,6 +426,11 @@ class DayLog(
             setWorkoutSkipped(session.skipKey, false)
         } else workouts.removeAll { it.scheduledKey == session.skipKey }
     }
+
+    companion object {
+        fun moveKey(meal: Meal) = "meal:${meal.raw}"
+        fun moveKey(sessionSkipKey: String) = "session:$sessionSkipKey"
+    }
 }
 
 class PresetExercise(
@@ -360,7 +444,16 @@ class PresetExercise(
     var repRangeLow: Int? = null,
     var repRangeHigh: Int? = null,
     var dropToBottomOnIncrease: Boolean = true,
+    /** Shared by neighbours done back to back ([Superset]). */
+    var superset: String? = null,
+    /** Rest after each set; null is the usual one from Settings. */
+    var restSeconds: Int? = null,
 ) {
+    fun copy(id: String = this.id, name: String = this.name, orderIndex: Int = this.orderIndex, sets: Int = this.sets, reps: Int = this.reps, weightLbs: Double? = this.weightLbs,
+             incrementLbs: Double? = this.incrementLbs, repRangeLow: Int? = this.repRangeLow, repRangeHigh: Int? = this.repRangeHigh,
+             dropToBottomOnIncrease: Boolean = this.dropToBottomOnIncrease, superset: String? = this.superset, restSeconds: Int? = this.restSeconds) =
+        PresetExercise(id, name, orderIndex, sets, reps, weightLbs, incrementLbs, repRangeLow, repRangeHigh, dropToBottomOnIncrease, superset, restSeconds)
+
     val repRange: IntRange? get() {
         val lo = repRangeLow ?: return null; val hi = repRangeHigh ?: return null
         return if (lo <= hi) lo..hi else null
@@ -368,7 +461,7 @@ class PresetExercise(
     val targetText: String get() {
         var t = "$sets×$reps"
         repRange?.let { t += " (${it.first}–${it.last})" }
-        weightLbs?.let { if (it > 0) t += " @ ${formatSwiftNumber(it)} lb" }
+        weightLbs?.let { if (it > 0) t += " @ ${Units.lift(it)}" }
         return t
     }
 }
@@ -386,6 +479,11 @@ class WorkoutPreset(
     var notes: String? = null,
     var createdAt: Instant,
     val exercises: MutableList<PresetExercise> = mutableListOf(),
+    /**
+     * Set when this was built from an imported session: what it looked like as built. While it still matches,
+     * re-syncing may refresh or retire it; once it doesn't, the person has edited it and it's theirs.
+     */
+    var importFingerprint: String? = null,
 ) {
     val orderedExercises get() = exercises.sortedBy { it.orderIndex }
     val isRestDay get() = name == REST_DAY_NAME
@@ -464,16 +562,24 @@ class PlannedWorkout(
     var category: WorkoutCategory = WorkoutCategory.CARDIO,
     var intensity: WorkoutIntensity = WorkoutIntensity.MODERATE,
     var details: String? = null,
-    /** "trainingpeaks" | "manual" */
+    /** "trainingpeaks" | "intervals" | "calendar:<name>" | "manual" | "race" */
     var source: String = "manual",
     var externalID: String? = null,
     var tss: Double? = null,
     var distanceMiles: Double? = null,
     var completedAt: Instant? = null,
     var createdAt: Instant,
+    /** A workout has been built in the library for this session. Once is enough: deleting that workout shouldn't bring it back on every sync. */
+    var workoutBuilt: Boolean = false,
+    /** The calendar didn't say how long, so [minutes] is a guess. */
+    var lengthUnknown: Boolean = false,
+    /** What the person changed on a calendar's workout ([PlanEdits]), as JSON. */
+    var editsData: String? = null,
 ) {
-    val isImported get() = source == "trainingpeaks"
+    /** From a connected calendar: TrainingPeaks, Intervals.icu, or "calendar:<name>". */
+    val isImported get() = source != "manual" && source != RACE_SOURCE
     val isRest get() = name == WorkoutPreset.REST_DAY_NAME
+    companion object { const val RACE_SOURCE = "race" }
 }
 
 class SweatTest(
@@ -502,7 +608,7 @@ class SweatTest(
     val isPlausible get() = minutes >= 20 && sweatRateLitersPerHour > 0.1 && sweatRateLitersPerHour < 4.0
     val conditionsText: String? get() {
         val t = tempF ?: return null
-        var text = "${t.roundToIntSwift()}°F"
+        var text = Units.temperature(t)
         humidityPercent?.let { text += " · ${it.roundToIntSwift()}% RH" }
         return text
     }

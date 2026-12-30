@@ -23,7 +23,7 @@ object MyFoods {
 
     /** Insert or update by name (case-insensitive) — logging the same custom food twice never makes duplicates. */
     fun save(g: SteadyGraph, name: String, servingLabel: String?, gramsPerServing: Double?, calories: Int, protein: Int,
-             facts: NutritionFacts, partial: Boolean, now: Instant): SavedMeal {
+             facts: NutritionFacts, partial: Boolean, now: Instant, barcode: String? = null): SavedMeal {
         val n = name.trim()
         val m = g.savedMeals.firstOrNull { isCustomFood(it) && it.name.equals(n, ignoreCase = true) }
             ?: SavedMeal(name = n, createdAt = now, inLibrary = false, origin = RecipeOrigin.MANUAL, tags = listOf(TAG)).also { it.ensureUID(); g.savedMeals.add(it) }
@@ -32,9 +32,14 @@ object MyFoods {
         val gr = gramsPerServing?.takeIf { it > 0 }
         m.items.add(SavedMealItem(name = n, orderIndex = 0, calories = calories, proteinGrams = protein, grams = gr, source = "custom",
             density = FoodDensity.of(calories, gr)?.raw, facts = facts.copy()))
+        // The product you typed in for a barcode is known by it next time. One food per barcode.
+        if (!barcode.isNullOrBlank()) { val t = barcodeTag(barcode); g.savedMeals.forEach { o -> if (o !== m && t in o.tags) { o.tags = o.tags - t; o.noteEdited() } }; if (t !in m.tags) m.tags = m.tags + t }
         m.noteEdited()
         return m
     }
+
+    private fun barcodeTag(code: String) = "barcode:" + Barcodes.bare(code)
+    fun byBarcode(g: SteadyGraph, code: String): FoodItem? { val t = barcodeTag(code); return g.savedMeals.firstOrNull { isCustomFood(it) && t in it.tags }?.let { toFoodItem(it) } }
 
     fun toFoodItem(m: SavedMeal): FoodItem? {
         val it = m.items.firstOrNull() ?: return null

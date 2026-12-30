@@ -21,7 +21,12 @@ sealed class LoadState {
  * goes through [mutate], which edits a fresh copy of the graph and commits only the rows that
  * changed, in one Room transaction. Side effects (widget refresh, reminders) run after commit.
  */
-class SteadyRepository(private val db: SteadyDatabase, private val afterCommit: suspend (SteadyGraph) -> Unit = {}) {
+class SteadyRepository(
+    private val db: SteadyDatabase,
+    /** Runs on the working copy ahead of every change, for what has to be settled as things stood. */
+    private val beforeChange: (SteadyGraph) -> Unit = {},
+    private val afterCommit: suspend (SteadyGraph) -> Unit = {},
+) {
     private val mutex = Mutex()
     private var rows: Rows? = null
     private val processedAt = mutableMapOf<String, Long>()
@@ -50,6 +55,7 @@ class SteadyRepository(private val db: SteadyDatabase, private val afterCommit: 
         val before = rows ?: readAll().also { rows = it }
         val working = GraphMapper.toGraph(before)
         if (opId != null && opId in working.processedOps) return@withLock null
+        beforeChange(working)
         val result = block(working)
         if (opId != null) { working.processedOps.add(opId); processedAt[opId] = System.currentTimeMillis() }
         val after = GraphMapper.toRows(working) { processedAt[it] ?: System.currentTimeMillis() }

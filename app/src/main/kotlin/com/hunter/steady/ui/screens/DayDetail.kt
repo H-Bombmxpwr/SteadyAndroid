@@ -68,7 +68,7 @@ fun DayDetailScreen(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
         today -> "Today"; today.minusDays(1) -> "Yesterday"; today.plusDays(1) -> "Tomorrow"
         else -> selected.format(DateTimeFormatter.ofPattern(if (selected.year == today.year) "EEE, MMM d" else "EEE, MMM d, yyyy"))
     }
-    Scaffold(topBar = { BackTopBar(title, close) {
+    SkyScaffold(topBar = { BackTopBar(title, close) {
         if (selected != today) TextButton(onClick = { go(today) }) { Text("Today") }
         IconButton(onClick = { picking = true }) { Icon(Icons.Default.CalendarMonth, "Pick a date") }
     } }) { pad ->
@@ -160,7 +160,7 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
         val picked = day.foods.filter { it.id in selected }
         AlertDialog(onDismissRequest = { confirmDelete = false },
             title = { Text(if (picked.size == 1) "Delete ${picked.first().name}?" else "Delete ${picked.size} foods?") },
-            text = { Text(picked.joinToString("\n") { "• ${it.name} — ${it.calories} cal" } + "\n\n${picked.sumOf { it.calories }} cal total") },
+            text = { Text(picked.joinToString("\n") { "${it.name}, ${it.calories} cal" } + "\n\n${picked.sumOf { it.calories }} cal total") },
             confirmButton = { TextButton(onClick = {
                 val ids = selected.toSet()
                 vm.mutatePlan { p, _ -> p.dayLog(date)?.let { d -> ids.forEach { id -> d.removeFood(id) } } }
@@ -308,9 +308,8 @@ private fun DayPage(vm: AppViewModel, g: SteadyGraph, date: LocalDate, open: (Ov
 private fun WaterAndDrinks(vm: AppViewModel, plan: Plan, day: DayLog, date: LocalDate, t: DailyTargets) {
     SteadyCard(tint = Tints.water) {
         SectionHeader("Water", Icons.Default.WaterDrop, Tints.water)
-        Stepper("${day.waterOunces} / ${t.waterOunces} oz", "", { vm.mutatePlan { p, _ -> val d = p.ensureDay(date); d.waterOunces = maxOf(0, d.waterOunces - p.waterStepOunces) } },
-            { vm.mutatePlan { p, _ -> p.ensureDay(date).waterOunces += p.waterStepOunces } })
-        Bar(day.waterOunces.toDouble() / maxOf(1, t.waterOunces), Tints.water)
+        Stepper("${Units.waterTotalAmount(day.water)} / ${Units.waterGoal(t.waterOunces)}", "", { vm.addWater(-plan.waterStep, date) }, { vm.addWater(plan.waterStep, date) })
+        Bar(day.water / maxOf(1, t.waterOunces), Tints.water)
         Stepper("Alcohol: ${fmt(day.standardDrinks)} drinks (${day.alcoholCalories} cal)", "", { vm.mutatePlan { p, _ -> val d = p.ensureDay(date); d.standardDrinks = maxOf(0.0, d.standardDrinks - 0.5) } },
             { vm.mutatePlan { p, _ -> p.ensureDay(date).standardDrinks += 0.5 } })
         Dim("1 standard drink = 14 g alcohol: 12 oz beer, 5 oz wine or 1.5 oz spirits. Its calories count toward the day.")
@@ -323,7 +322,7 @@ private fun WeightRow(vm: AppViewModel, day: DayLog, date: LocalDate) {
     SteadyCard(tint = Tints.weight) {
         SectionHeader("Weight", Icons.Default.MonitorWeight, Tints.weight)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NumberField("Weight", w, { w = it }, Modifier.weight(1f), suffix = "lb")
+            WeightField("Weight", w, { w = it }, Modifier.weight(1f))
             TextButton(onClick = { val v = w; vm.mutatePlan { p, _ -> p.ensureDay(date).weight = v?.takeIf { it in 50.0..800.0 } } }) { Text("Save") }
         }
     }
@@ -351,7 +350,7 @@ private fun WorkoutsRow(vm: AppViewModel, g: SteadyGraph, day: DayLog, date: Loc
         plan.allSessions(date, vm.tc.zone).filter { !it.completed }.forEach { s ->
             val skipped = day.isWorkoutSkipped(s.skipKey)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(s.name + if (skipped) " — skipped" else ""); Dim(s.subtitle(ClockText.format(s.startMinutes))) }
+                Column(Modifier.weight(1f)) { Text(s.name + if (skipped) " (skipped)" else ""); Dim(s.subtitle(ClockText.format(s.startMinutes))) }
                 TextButton(onClick = { vm.mutatePlan { p, _ -> p.ensureDay(date).setWorkoutSkipped(s.skipKey, !skipped) } }) { Text(if (skipped) "Unskip" else "Skip") }
                 TextButton(enabled = !skipped, onClick = { vm.mutatePlan { p, _ -> p.ensureDay(date).setCheckedOff(s, true, vm.tc.now()) } }) { Text("Done") }
             }
@@ -415,7 +414,7 @@ fun FoodEditor(vm: AppViewModel, date: LocalDate, food: FoodLog, close: () -> Un
         else { scale(a / servingsBasis); servingsBasis = a }
     }
 
-    Scaffold(topBar = { BackTopBar("Edit food", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("Edit food", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }) }
             item { ChoiceChips(Meal.entries, meal, { it.label }) { meal = it } }

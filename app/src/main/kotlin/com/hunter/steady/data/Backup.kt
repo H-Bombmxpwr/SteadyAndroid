@@ -7,6 +7,7 @@ import com.hunter.steady.domain.SteadyGraph
 import com.hunter.steady.platform.PhotoStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -64,7 +65,9 @@ object AndroidBackup {
         val a = json.decodeFromString(Archive.serializer(), plain)
         if (a.format != FORMAT) return Read.Bad("Not a Steady for Android backup.")
         if (a.version > VERSION) return Read.Bad("This backup is from a newer Steady (v${a.version}). Update the app first; nothing was changed.")
-        if (sha(json.encodeToString(Rows.serializer(), a.rows)) != a.manifest.sha256) return Read.Bad("The backup's checksum doesn't match — it may be damaged. Nothing was changed.")
+        // Hashed as written, not as re-encoded: a backup from before a column was added would otherwise never match again.
+        val written = json.parseToJsonElement(plain).jsonObject["rows"].toString()
+        if (sha(written) != a.manifest.sha256 && sha(json.encodeToString(Rows.serializer(), a.rows)) != a.manifest.sha256) return Read.Bad("The backup's checksum doesn't match — it may be damaged. Nothing was changed.")
         // Reference integrity: children must point at rows in the file.
         val dayIds = a.rows.days.map { it.id }.toSet()
         if (a.rows.foods.any { it.dayId !in dayIds } || a.rows.workouts.any { it.dayId !in dayIds }) return Read.Bad("The backup has entries that point at missing days. Nothing was changed.")

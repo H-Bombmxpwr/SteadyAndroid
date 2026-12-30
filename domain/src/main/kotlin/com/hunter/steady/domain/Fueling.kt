@@ -79,9 +79,9 @@ data class WeatherContext(
     val sodiumMultiplier get() = fluidMultiplier
 
     val advisory: String? get() = when (severity) {
-        Severity.EXTREME -> "Dangerous heat. Move the session earlier, cut the intensity, or take it indoors — no fueling plan makes this safe."
-        Severity.HOT -> "Hot. Start fully hydrated, drink to the higher end, and don't chase your usual paces."
-        Severity.COLD -> "Cold. Thirst drops in the cold but you're still losing fluid — drink on schedule, not on thirst."
+        Severity.EXTREME -> "Dangerous heat. Move the session earlier, cut the intensity, or take it indoors."
+        Severity.HOT -> "Hot. Start fully hydrated, drink to the higher end, and expect to be slower."
+        Severity.COLD -> "Cold. Thirst drops in the cold but you're still losing fluid, so drink on a schedule."
         else -> null
     }
 
@@ -115,6 +115,8 @@ data class FuelingPlan(
     val fluidIsMeasured: Boolean,
     val weather: WeatherContext?,
     val advisories: List<String>,
+    /** The burn came off a watch rather than out of the formula. */
+    val burnIsMeasured: Boolean = false,
 ) {
     val needsInWorkoutFuel get() = carbsPerHour > 0
     val totalFluidOz get() = (fluidOzPerHour.toDouble() * minutes.toDouble() / 60.0).roundToIntSwift()
@@ -128,9 +130,9 @@ data class FuelingPlan(
 
     val carbRationale: String get() = when (category) {
         WorkoutCategory.CARDIO, WorkoutCategory.SPORTS ->
-            if (needsInWorkoutFuel) "Endurance work past an hour outruns stored glycogen, so carbs go in during the session — not just around it."
-            else "Under an hour, stored glycogen covers it. Eating during would be fuel you don't need."
-        WorkoutCategory.STRENGTH -> "Lifting is powered by glycogen but spends it slowly. Carbs before to train hard, carbs and protein after to rebuild."
+            if (needsInWorkoutFuel) "Endurance work past an hour outruns stored glycogen, so eat carbs during the session too."
+            else "Under an hour, stored glycogen covers it, so you don't need to eat during."
+        WorkoutCategory.STRENGTH -> "Lifting uses glycogen slowly. Have carbs before, and carbs and protein after."
         WorkoutCategory.MOBILITY -> "Low demand — no special fueling. Normal meals cover this."
         WorkoutCategory.OTHER -> "Fueled as a moderate mixed session: something before, protein and carbs after."
     }
@@ -145,11 +147,18 @@ object FuelingEngine {
         WorkoutCategory.MOBILITY -> 2.8; WorkoutCategory.OTHER -> 6.0
     }
 
+    /**
+     * What a session costs on top of the day: MET × kg × hours, scaled by how hard it is. One MET is what the body spends
+     * sitting still, and the day's base already has that hour in it.
+     */
+    fun estimatedBurn(category: WorkoutCategory, intensity: WorkoutIntensity, minutes: Int, bodyweightLbs: Double): Double =
+        maxOf(0.0, baseMET(category) * intensity.burnFactor - 1) * maxOf(30.0, bodyweightLbs * LB_TO_KG) * maxOf(0, minutes) / 60.0
+
     fun plan(category: WorkoutCategory, intensity: WorkoutIntensity, minutes: Int, bodyweightLbs: Double,
              sweat: SweatProfile? = null, weather: WeatherContext? = null, cyclePhase: CyclePhase? = null): FuelingPlan {
         val kg = maxOf(30.0, bodyweightLbs * LB_TO_KG)
         val hours = maxOf(0, minutes).toDouble() / 60.0
-        val burn = baseMET(category) * intensity.burnFactor * kg * hours
+        val burn = estimatedBurn(category, intensity, minutes, bodyweightLbs)
 
         var perHour = 0
         if (isEndurance(category)) {
@@ -157,7 +166,7 @@ object FuelingEngine {
             if (perHour > 0) perHour = when (intensity) {
                 WorkoutIntensity.EASY -> maxOf(20, perHour - 10)
                 WorkoutIntensity.MODERATE -> perHour
-                WorkoutIntensity.HARD -> minOf(90, perHour + 10)
+                WorkoutIntensity.HARD -> minOf(if (hours < 2.5) 60 else 90, perHour + 10)
             }
         }
         val duringCarbs = (perHour.toDouble() * hours).roundToIntSwift()
@@ -184,7 +193,7 @@ object FuelingEngine {
             } else { fluid = 12.0; sodium = 0.0 }
             if (weather != null) { fluid *= weather.fluidMultiplier; sodium *= weather.sodiumMultiplier }
             if (hours >= 1.0 && isEndurance(category)) advisories.add(
-                "These fluid numbers are population averages. One sweat test replaces them with yours — sweat rates vary several-fold between people.")
+                "These fluid numbers are population averages. A sweat test gives your own.")
         }
         if (cyclePhase != null) { fluid *= cyclePhase.fluidMultiplier; sodium *= cyclePhase.fluidMultiplier }
         weather?.advisory?.let { advisories.add(0, it) }
@@ -192,7 +201,7 @@ object FuelingEngine {
         val capped = minOf(MAX_FLUID_OZ_PER_HOUR.toDouble(), fluid)
         if (fluid > MAX_FLUID_OZ_PER_HOUR) {
             sodium *= capped / fluid
-            advisories.add("Your losses run higher than most people can absorb mid-session — capped at $MAX_FLUID_OZ_PER_HOUR oz/hr here. Start fully topped up, expect to finish down a little, and make up the rest of the fluid and salt afterwards.")
+            advisories.add("Your losses run higher than most people can absorb mid-session — capped at ${Units.perHour(MAX_FLUID_OZ_PER_HOUR.toDouble())} here. Start fully topped up, expect to finish down a little, and make up the rest of the fluid and salt afterwards.")
         }
         if (minutes < 30 && !isEndurance(category)) sodium = 0.0
 
@@ -212,15 +221,23 @@ object FuelingEngine {
     }
 
     fun plan(session: TrainingSession, bodyweightLbs: Double, sweat: SweatProfile? = null,
-             weather: WeatherContext? = null, cyclePhase: CyclePhase? = null) =
-        plan(session.category, session.intensity, session.minutes, bodyweightLbs, sweat, weather, cyclePhase)
+             weather: WeatherContext? = null, cyclePhase: CyclePhase? = null): FuelingPlan {
+        var result = plan(session.category, session.intensity, session.minutes, bodyweightLbs, sweat, weather, cyclePhase)
+        // Running and walking burn differently, and a session of both is neither. METs: an easy jog 8.3, a brisk walk 3.8.
+        if (session.category == WorkoutCategory.CARDIO) WorkoutText.runWalk(session.name + "\n" + (session.details ?: ""))?.let { mix ->
+            val met = 8.3 * mix.runShare + 3.8 * (1 - mix.runShare)
+            result = result.copy(burnCalories = ((met - 1) * maxOf(30.0, bodyweightLbs * LB_TO_KG) * session.minutes / 60).roundToIntSwift())
+        }
+        val measured = session.recorded?.calories?.takeIf { it > 0 } ?: return result
+        return result.copy(burnCalories = measured, burnIsMeasured = true)
+    }
 }
 
 // MARK: Cycle
 
 enum class CyclePhase(val raw: String, val label: String, val note: String, val shortNote: String) {
     MENSTRUAL("menstrual", "Menstrual",
-        "Iron losses are real this week — keep red meat, beans, or lentils in the rotation. Train as you feel; plenty of personal bests happen on day 2.",
+        "Iron losses are real this week — keep red meat, beans, or lentils in the rotation. Train as you feel.",
         "Iron matters this week. Train as you feel."),
     FOLLICULAR("follicular", "Follicular",
         "Rising oestrogen, generally good tolerance for hard work. A reasonable window to put the harder sessions if you get to choose.",
@@ -229,7 +246,7 @@ enum class CyclePhase(val raw: String, val label: String, val note: String, val 
         "Peak oestrogen. Some people notice joints feeling looser — worth a longer warm-up before anything explosive.",
         "Warm up thoroughly before anything explosive."),
     LUTEAL("luteal", "Luteal",
-        "Core temperature runs a touch higher, so hot sessions feel harder and you'll sweat sooner. Appetite and fluid retention often rise — a scale jump this week is usually water, not fat.",
+        "Core temperature runs a touch higher, so hot sessions feel harder and you'll sweat sooner. Appetite and fluid retention often rise — a scale jump this week is usually water.",
         "Scale jumps this week are usually water.");
     val fluidMultiplier get() = if (this == LUTEAL) 1.05 else 1.0
 }

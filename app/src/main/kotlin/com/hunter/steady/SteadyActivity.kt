@@ -14,7 +14,7 @@ import com.hunter.steady.ui.SteadyRoot
 /** Deep links (`steady://log-food` etc.) are parked here and consumed once the UI is ready. */
 object DeepLinks { val pending = MutableStateFlow<String?>(null) }
 
-class MainActivity : FragmentActivity() {
+class SteadyActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

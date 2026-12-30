@@ -61,7 +61,7 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
                                     cur.assignments.clear(); cur.assignments.addAll(graph.assignments); cur.prepSessions.clear(); cur.prepSessions.addAll(graph.prepSessions)
                                     cur.batches.clear(); cur.batches.addAll(graph.batches); cur.purchases.clear(); cur.purchases.addAll(graph.purchases)
                                     cur.extras.clear(); cur.extras.addAll(graph.extras); cur.windows.clear(); cur.windows.addAll(graph.windows) }
-                                status = "Restored. Re-enter your AI key, PIN, Health Connect and reminder choices — those never travel in a backup."
+                                status = "Restored. Your AI key, PIN, Health Connect and reminders never travel in a backup, so set those again."
                             }
                         }
                     }
@@ -78,7 +78,7 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
                         scope.launch {
                             val store = PhotoStore(ctx); res.photos.forEach { (n, b) -> store.file(n).writeBytes(b) }
                             vm.repo.mutate { cur -> cur.profile = res.graph.profile; cur.plan = res.graph.plan }
-                            status = "Imported from iPhone. Check Settings → Mode, Daily targets and Privacy — those weren't in the file."
+                            status = "Imported from iPhone. Your mode, daily targets and privacy settings weren't in the file, so check those."
                         }
                     }
                 }, { status = it.message })
@@ -86,9 +86,10 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader("Back up and restore")
         Text("Export", fontWeight = FontWeight.SemiBold)
         LabeledSwitch("Include progress photos", includePhotos, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.PHOTOS) { ok, _ -> if (ok) includePhotos = true } else includePhotos = false })
-        LabeledSwitch("Include cycle log", includeCycle, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.CYCLE) { ok, _ -> if (ok) includeCycle = true } else includeCycle = false }, "Off by default — the cycle log is meant to stay on this phone.")
+        LabeledSwitch("Include cycle log", includeCycle, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.CYCLE) { ok, _ -> if (ok) includeCycle = true } else includeCycle = false }, "Off by default, since the cycle log is meant to stay on this phone.")
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password (optional, recommended)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
         Dim("A lost password can't be recovered. Without one the file is readable by anyone who gets it.")
         Button(onClick = { exportLauncher.launch("steady-backup-${vm.today}.json") }) { Text("Export backup") }
@@ -105,6 +106,31 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
     if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false }, title = { Text("Erase everything?") },
         text = { Text("Deletes the journal, photos, recipes, plans, reminders, settings, AI key and PIN from this phone. It can't be undone. Export first if you might want it back.") },
         confirmButton = { TextButton(onClick = { confirmErase = false; scope.launch {
-            Reminders.cancelAll(ctx); PhotoStore(ctx).dir.deleteRecursively(); SecretStore(ctx).clearAll(); vm.lock.clearPin(); vm.settingsStore.clear(); vm.repo.eraseAll()
+            Reminders.cancelAll(ctx); PhotoStore(ctx).dir.deleteRecursively(); com.hunter.steady.platform.AutoBackup(ctx).stop(); SecretStore(ctx).clearAll(); vm.lock.clearPin(); vm.settingsStore.clear(); vm.repo.eraseAll()
             ctx.cacheDir.deleteRecursively() } }) { Text("Erase") } }, dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } })
+}
+
+/** One a day, locked, to a folder you pick. */
+@Composable
+fun DailyBackup(vm: AppViewModel) {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val auto = remember { com.hunter.steady.platform.AutoBackup(ctx) }
+    var state by remember { mutableStateOf(auto.state()) }; var password by remember { mutableStateOf("") }; var note by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
+    fun now() { busy = true; scope.launch { vm.repo.graph?.let { auto.run(it, vm.today) }; state = auto.state(); busy = false } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        if (runCatching { auto.choose(uri, password) }.getOrDefault(false)) { password = ""; note = null; now() } else note = "This phone couldn't keep the password, so daily backups weren't turned on." }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader("Daily backup")
+        if (state.folder == null) {
+            Dim("Once a day, when you open Steady, a locked backup goes to a folder you pick. A folder that syncs keeps it safe if you lose this phone.")
+            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password for these backups") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            OutlinedButton(onClick = { pick.launch(null) }, enabled = password.length >= 4) { Text("Choose a folder") }
+            Dim("Write the password down. Without it, nobody can open these backups, including you.")
+        } else {
+            Text("Going to ${state.folder}"); Dim(if (state.last == 0L) "No backup yet." else "Last one " + java.time.Instant.ofEpochMilli(state.last).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d 'at' h:mm a")) + ". Steady keeps the newest five.")
+            Row { TextButton(onClick = ::now, enabled = !busy) { Text(if (busy) "Backing up…" else "Back up now") }; TextButton(onClick = { auto.stop(); state = auto.state() }) { Text("Turn off") } }
+            Dim("The cycle log and progress photos aren't in these. To keep those too, export a backup below.")
+        }
+        (note ?: state.problem)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    }
 }

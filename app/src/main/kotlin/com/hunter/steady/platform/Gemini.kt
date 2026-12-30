@@ -17,20 +17,24 @@ import java.net.UnknownHostException
 
 /** Source `EstimatorError`, with the same user-facing sentences. */
 sealed class AIError(message: String, val retryable: Boolean = false) : Exception(message) {
-    object NotConfigured : AIError("AI isn't set up. Add your free Gemini key in Settings → AI & Estimates, or log this by hand.")
+    /** Gemini can't answer right now but nothing's wrong with the question, so another route is worth taking. */
+    val isBusy get() = this === Overloaded || this === TimedOut || this === NotConfigured || this === TurnedOff || this is Quota || this is InvalidKey
+    object NotConfigured : AIError("AI isn't set up. Add your free Gemini key in Settings → Food → Estimates & AI, or log this by hand.")
+    object TurnedOff : AIError("AI is off. Turn it on in Settings → Food → Estimates & AI, or log this by hand.")
     object BadResponse : AIError("The estimate came back in a shape Steady couldn't read. Try again, or enter it by hand.")
-    class InvalidKey(d: String?) : AIError("Google rejected the API key${d?.let { " ($it)" } ?: ""}. Check it in Settings → AI & Estimates.")
-    class Quota(grounded: Boolean) : AIError(if (grounded) "The free web-lookup quota is used up for now — estimates still work without it." else "The free Gemini quota is used up for now. Try again later, or log by hand.", true)
+    class InvalidKey(d: String?) : AIError("Google rejected the API key${d?.let { " ($it)" } ?: ""}. Check it in Settings → Food → Estimates & AI.")
+    class Quota(grounded: Boolean) : AIError(if (grounded) "The free web-lookup quota is used up for now. Estimates still work without it." else "The free Gemini quota is used up for now. Try again later, or log by hand.", true)
     object Overloaded : AIError("Gemini is overloaded right now. Try again in a minute.", true)
     object Offline : AIError("You're offline. Manual logging, barcode history and saved meals still work.", true)
     object TimedOut : AIError("Gemini took too long to answer. Try again.", true)
     class Server(code: Int, m: String?) : AIError("Gemini returned an error ($code)${m?.let { ": $it" } ?: ""}.")
 }
 
-data class MealItem(val name: String, val assumed: String, val grams: Double?, val calories: Int, val protein: Int, val facts: NutritionFacts) {
+data class MealItem(val name: String, val assumed: String, val grams: Double?, val calories: Int, val protein: Int, val facts: NutritionFacts,
+                    /** "ai", or the database the numbers came from. */ val source: String = "ai", val partial: Boolean = false) {
     val density get() = FoodDensity.of(calories, grams)?.raw
     fun toLog(meal: Meal?, now: java.time.Instant) = FoodLog(name = name, calories = calories, proteinGrams = protein, grams = grams,
-        source = "ai", density = density, meal = meal, createdAt = now, facts = facts)
+        source = source, density = density, meal = meal, createdAt = now, partialNutrition = partial, facts = facts)
 }
 data class MealBreakdown(val items: List<MealItem>, val assumed: String, val grounded: Boolean, val sources: List<String>)
 data class RecipeBreakdown(val name: String, val servings: Double, val items: List<MealItem>, val assumed: String)
@@ -44,11 +48,14 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
     private val prefs = context.getSharedPreferences("steady_ai", Context.MODE_PRIVATE)
     val userKey: String? get() = secrets.get(SecretStore.GEMINI_KEY)?.takeIf { it.isNotBlank() }
     val proxy: String? get() = BuildConfig.AI_PROXY_URL.takeIf { it.isNotBlank() }
-    val isConfigured get() = userKey != null || proxy != null
+    /** The "Use AI" switch. Off, nothing goes to Google. */
+    val isOn get() = settings().useAI
+    val isConfigured get() = isOn && (userKey != null || proxy != null)
     /** False when Android Keystore refused to store it (rare, device-specific) — never a crash. */
     fun setKey(key: String?): Boolean = runCatching { secrets.put(SecretStore.GEMINI_KEY, key?.trim()) }.isSuccess
 
-    private val model get() = if (settings().aiFast) "gemini-flash-lite-latest" else "gemini-flash-latest"
+    private val accurate get() = !settings().aiFast
+    private val cache get() = EstimateCache.of(context)
 
     val groundingCoolingDown get() = System.currentTimeMillis() < prefs.getLong("ai.grounding.cooldownUntil", 0)
     private fun parkGrounding() = prefs.edit().putLong("ai.grounding.cooldownUntil", System.currentTimeMillis() + 30 * 60_000).apply()
@@ -56,34 +63,25 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
 
     data class Raw(val text: String, val grounded: Boolean, val sources: List<String>)
 
-    suspend fun generate(parts: JsonArray, grounded: Boolean, modelName: String = model, tools: JsonArray? = null): Raw =
-        generateWith(userKey, parts, grounded, modelName, tools)
-
-    private suspend fun generateWith(key: String?, parts: JsonArray, grounded: Boolean, modelName: String, tools: JsonArray?): Raw = withContext(Dispatchers.IO) {
-        val base = if (key != null) "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent"
-            else proxy?.let { "${it.trimEnd('/')}/v1/generate?model=$modelName" } ?: throw AIError.NotConfigured
-        val body = buildJsonObject {
+    /** Every AI request in the app goes through here, so this is where the "Use AI" switch is kept. */
+    suspend fun generate(parts: JsonArray, grounded: Boolean, tools: JsonArray? = null): Raw = withContext(Dispatchers.IO) {
+        if (!isOn) throw AIError.TurnedOff
+        val key = userKey; val searching = grounded || tools != null
+        if (key == null && proxy == null) throw AIError.NotConfigured
+        val payload = buildJsonObject {
             putJsonArray("contents") { addJsonObject { put("parts", parts) } }
             val t = tools ?: if (grounded) buildJsonArray { addJsonObject { putJsonObject("google_search") {} } } else null
             if (t != null) { put("tools", t); putJsonObject("generationConfig") { put("temperature", 0) } }
             else putJsonObject("generationConfig") { put("responseMimeType", "application/json"); put("temperature", 0) }
-        }
-        val req = Request.Builder().url(base).post(body.toString().toRequestBody("application/json".toMediaType()))
-            .apply { if (key != null) { header("x-goog-api-key", key); header("X-Android-Package", context.packageName); signingSha1?.let { header("X-Android-Cert", it) } } }.build()
-        val (code, text) = try { Http.await(req) }
-            catch (e: UnknownHostException) { throw AIError.Offline } catch (e: SocketTimeoutException) { throw AIError.TimedOut }
-            catch (e: java.io.InterruptedIOException) { throw AIError.TimedOut }
-            catch (e: IOException) { throw AIError.Offline }
-        if (code != 200) {
-            val msg = runCatching { Json.parseToJsonElement(text).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content }.getOrNull()
-            throw when {
-                code == 429 -> AIError.Quota(grounded || tools != null).also { if (grounded || tools != null) parkGrounding() }
-                code == 400 && (msg ?: "").contains("api key", true) -> AIError.InvalidKey(msg)
-                code == 401 || code == 403 -> AIError.InvalidKey(msg)
-                code in listOf(500, 502, 503, 504) -> AIError.Overloaded
-                else -> AIError.Server(code, msg)
-            }
-        }
+        }.toString()
+        // Reading a page or a video takes a while; full Flash thinks before answering, so it gets more room too.
+        val (models, attempt, budget) = when { tools != null -> Triple(GeminiTransport.accurate, 60_000L, 120_000L); grounded -> Triple(GeminiTransport.search, 20_000L, 35_000L)
+            accurate -> Triple(GeminiTransport.accurate, 45_000L, 75_000L); else -> Triple(GeminiTransport.fast, 15_000L, 35_000L) }
+        val text = try { GeminiTransport.send(models, key ?: "proxy", searching, attempt, budget) { model ->
+            val url = if (key != null) "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent" else "${proxy!!.trimEnd('/')}/v1/generate?model=$model"
+            Http.await(Request.Builder().url(url).post(payload.toRequestBody("application/json".toMediaType()))
+                .apply { if (key != null) { header("x-goog-api-key", key); header("X-Android-Package", context.packageName); signingSha1?.let { header("X-Android-Cert", it) } } }.build())
+        } } catch (e: AIError.Quota) { if (searching) parkGrounding(); throw e }
         // Model output is data: any shape surprise becomes BadResponse, never an uncaught exception.
         val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: throw AIError.BadResponse
         val cand = (root["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject
@@ -101,8 +99,9 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
     }
 
     /** Grounded first within a 6 s deadline (plain call in flight concurrently); cooldown after a grounding quota hit. */
-    internal suspend fun generateGrounded(parts: JsonArray): Raw = coroutineScope {
-        if (groundingCoolingDown) return@coroutineScope generate(parts, grounded = false)
+    internal suspend fun generateGrounded(parts: JsonArray, named: String): Raw = coroutineScope {
+        // Published numbers exist only for named places and products. "Two eggs and toast" has none, and asking spends quota to find that out.
+        if (groundingCoolingDown || !BrandHint.namesBrand(named)) return@coroutineScope generate(parts, grounded = false)
         val plain = async { runCatching { generate(parts, grounded = false) } }
         val g = withTimeoutOrNull(6_000) { runCatching { generate(parts, grounded = true) } }
         val gr = g?.getOrNull()
@@ -123,9 +122,16 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
                 d("calcium_mg") ?: 0.0, d("iron_mg") ?: 0.0))
     }
 
-    suspend fun mealBreakdown(description: String): MealBreakdown {
-        val prompt = Prompts.describe(description)
-        val raw = generateGrounded(buildJsonArray { addJsonObject { put("text", prompt) } })
+    /** An answer already paid for, or a new one. [again] asks afresh: the last answer wasn't what they wanted. */
+    internal suspend fun cached(kind: String, text: String, again: Boolean = false, ask: suspend () -> Raw): Raw {
+        if (!isOn) throw AIError.TurnedOff
+        val k = EstimateCache.key(kind, text, accurate)
+        if (!again) withContext(Dispatchers.IO) { cache.get(k) }?.let { return Raw(it.json, it.sources.isNotEmpty(), it.sources) }
+        return ask().also { r -> if (runCatching { extractJSON(r.text) }.isSuccess) withContext(Dispatchers.IO) { cache.put(k, EstimateCache.Entry(r.text, r.sources, System.currentTimeMillis())) } }
+    }
+
+    suspend fun mealBreakdown(description: String, again: Boolean = false): MealBreakdown {
+        val raw = cached("meal", description, again) { generateGrounded(buildJsonArray { addJsonObject { put("text", Prompts.describe(description)) } }, description) }
         val obj = extractJSON(raw.text)
         val items = payloadItems(obj["items"] as? JsonArray)
         if (items.isEmpty()) throw AIError.BadResponse
@@ -138,7 +144,7 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
             addJsonObject { put("text", Prompts.photo(notes)) }
             addJsonObject { putJsonObject("inline_data") { put("mime_type", "image/jpeg"); put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP)) } }
         }
-        val raw = generateGrounded(parts)
+        val raw = generateGrounded(parts, notes)
         val obj = extractJSON(raw.text)
         val items = payloadItems(obj["items"] as? JsonArray)
         if (items.isEmpty()) throw AIError.BadResponse // includes "no food in the photo"
@@ -153,11 +159,11 @@ class Gemini(private val context: Context, private val settings: () -> com.hunte
             addJsonObject { put("text", Prompts.recipe(link)) }
             if (host.contains("youtube.com") || host.contains("youtu.be")) addJsonObject { putJsonObject("file_data") { put("file_uri", link) } }
         }
-        val raw = generate(parts, grounded = true, modelName = "gemini-flash-latest", tools = tools)
+        val raw = generate(parts, grounded = true, tools = tools)
         val obj = extractJSON(raw.text)
         val items = payloadItems(obj["items"] as? JsonArray)
         val note = (obj["note"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        if (items.isEmpty()) throw AIError.Server(0, "Couldn't read that link" + (note?.let { " — $it" } ?: ""))
+        if (items.isEmpty()) throw AIError.Server(0, "Couldn't read that link" + (note?.let { ": $it" } ?: ""))
         val servings = ((obj["servings"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).coerceIn(1.0, 48.0)
         return RecipeBreakdown((obj["title"] as? JsonPrimitive)?.contentOrNull ?: "Recipe", servings, items, (obj["assumed"] as? JsonPrimitive)?.contentOrNull.orEmpty())
     }

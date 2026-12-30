@@ -49,11 +49,14 @@ interface RowDao<T> {
 }
 
 @Database(
-    version = 3,
+    version = 4,
     exportSchema = true,
     // v2: food_log.portionUnit / portionUnitGrams (nullable, so existing rows need no backfill).
     // v3: set_log.setType (nullable — null is a normal working set).
-    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3)],
+    // v4: the iOS 2.x catch-up (fractional water, own goals, more calendars, moved times, recorded stats, effort, workout
+    //     fuel, supersets and rest). Every new column is nullable or has a default, so nothing is backfilled.
+    autoMigrations = [androidx.room.AutoMigration(from = 1, to = 2), androidx.room.AutoMigration(from = 2, to = 3),
+        androidx.room.AutoMigration(from = 3, to = 4)],
     entities = [
         ProfileEntity::class, PlanEntity::class, DayLogEntity::class, WorkoutLogEntity::class, FoodLogEntity::class,
         PhotoEntity::class, PresetEntity::class, PresetExerciseEntity::class, SetLogEntity::class, ScheduleEntryEntity::class,

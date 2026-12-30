@@ -258,14 +258,15 @@ class AppModeTests {
 
     @Test fun testGeneralHealthEatsAtMaintenance() {
         val p = profile(AppMode.GENERAL_HEALTH)
-        val m = CalorieEngine.tdee(BiologicalSex.FEMALE, 158.0, 66.0, p.ageYears(T.today), ActivityLevel.LIGHT)
+        val m = CalorieEngine.bmr(BiologicalSex.FEMALE, 158.0, 66.0, p.ageYears(T.today)) * ActivityLevel.LIGHT.nonExerciseFactor
         assertEquals(m.swiftRounded(), CalorieEngine.targets(p, plan(0.0), T.tc).calories.toDouble(), 1.0)
     }
     @Test fun testStalePaceDoesNotCreateADeficit() {
-        val g = CalorieEngine.targets(profile(AppMode.GENERAL_HEALTH), plan(1.0), T.tc)
-        val l = CalorieEngine.targets(profile(AppMode.WEIGHT_LOSS), plan(1.0), T.tc)
+        val g = CalorieEngine.targets(profile(AppMode.GENERAL_HEALTH), plan(0.5), T.tc)
+        // Half a pound a week, which clears the 1200-calorie floor. A steeper pace would hit it and hide the effect being tested.
+        val l = CalorieEngine.targets(profile(AppMode.WEIGHT_LOSS), plan(0.5), T.tc)
         assertTrue(g.calories > l.calories)
-        assertEquals((3500.0 / 7).roundToIntSwift().toDouble(), (g.calories - l.calories).toDouble(), 2.0)
+        assertEquals(250.0, (g.calories - l.calories).toDouble(), 2.0)
     }
     @Test fun testHealthMetricsAreImpliedByTheModeAndOptionalElsewhere() {
         assertTrue(profile(AppMode.GENERAL_HEALTH).showsGeneralHealth); assertFalse(profile(AppMode.WEIGHT_LOSS).showsGeneralHealth)

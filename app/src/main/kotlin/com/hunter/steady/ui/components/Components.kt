@@ -30,48 +30,71 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hunter.steady.ui.theme.LocalSteady
+import com.hunter.steady.ui.theme.SteadyIcons
+import com.hunter.steady.ui.theme.readout
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.heading
 
+/** The panel behind a card: matte face, hairline edge, and a short index mark in the card's own hue on the top edge. */
 @Composable
-fun SteadyCard(modifier: Modifier = Modifier, tint: Color? = null, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val s = LocalSteady.current
-    val base = modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-        .background(if (tint != null) tint.copy(alpha = if (s.dark) 0.14f else 0.10f) else s.surface)
-    Column((if (onClick != null) base.clickable(onClick = onClick) else base).padding(16.dp), content = content)
-}
-
-@Composable
-fun SectionHeader(text: String, icon: ImageVector? = null, tint: Color? = null, trailing: @Composable (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) {
-            Box(Modifier.size(26.dp).clip(CircleShape).background((tint ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(16.dp), tint = tint ?: MaterialTheme.colorScheme.primary)
-            }
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        trailing?.invoke()
+fun Modifier.panel(tint: Color? = null, radius: Dp = 16.dp): Modifier {
+    val s = LocalSteady.current; val shape = RoundedCornerShape(radius)
+    return this.clip(shape).background(s.surface).border(1.dp, s.hairline, shape).drawBehind {
+        if (tint != null) drawRoundRect(tint, Offset(radius.toPx(), 0f), Size(22.dp.toPx(), 2.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()))
     }
 }
 
-/** Progress ring; keeps filling past 1 (calorie ring over budget) but draws an over-mark. */
+@Composable
+fun SteadyCard(modifier: Modifier = Modifier, tint: Color? = null, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val base = modifier.fillMaxWidth().panel(tint ?: LocalSteady.current.accent)
+    Column((if (onClick != null) base.clickable(onClick = onClick) else base).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+/** One of Steady's icons with its second part in the accent. A Material symbol nothing stands in for takes [tint]. */
+@Composable
+fun TwoToneIcon(icon: ImageVector, modifier: Modifier = Modifier, tint: Color? = null, description: String? = null) {
+    val s = LocalSteady.current; val name = SteadyIcons.standing(icon)
+    if (name != null) Icon(SteadyIcons.twoTone(name, s.primary, s.accent), description, modifier, tint = Color.Unspecified)
+    else Icon(icon, description, modifier, tint = tint ?: s.accent)
+}
+
+@Composable
+fun SteadyIcon(name: String, modifier: Modifier = Modifier, description: String? = null) = TwoToneIcon(SteadyIcons.get(name), modifier, description = description)
+
+/**
+ * A card's title row: two-tone icon and small capitals. [opens] adds a chevron, for a card that opens something; [info]
+ * puts what the card means behind an info button instead of under every chart.
+ */
+@Composable
+fun SectionHeader(text: String, icon: ImageVector? = null, tint: Color? = null, opens: Boolean = false, info: String? = null, trailing: @Composable (() -> Unit)? = null) {
+    val s = LocalSteady.current; var showInfo by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { TwoToneIcon(icon, Modifier.size(17.dp), tint); Spacer(Modifier.width(7.dp)) }
+        Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp, color = s.textDim,
+            modifier = Modifier.weight(1f).semantics { heading(); contentDescription = text })
+        trailing?.invoke()
+        if (info != null) Box {
+            Icon(Icons.Outlined.Info, "About $text", Modifier.clip(CircleShape).clickable { showInfo = true }.padding(6.dp).size(18.dp), tint = s.textDim)
+            DropdownMenu(showInfo, { showInfo = false }) { Text(info, Modifier.width(280.dp).padding(16.dp), style = MaterialTheme.typography.bodySmall) }
+        }
+        if (opens) Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp), tint = s.textDim)
+    }
+}
+
+/** A gauge with its reading in the middle. */
 @Composable
 fun Ring(progress: Double, color: Color, size: Dp = 64.dp, stroke: Dp = 8.dp, label: String, center: @Composable () -> Unit = {}) {
-    val p by animateFloatAsState(progress.toFloat().coerceIn(0f, 1f), label = "ring")
-    val track = LocalSteady.current.surface2
     Box(Modifier.size(size).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val sw = stroke.toPx(); val inset = sw / 2
-            val arcSize = Size(this.size.width - sw, this.size.height - sw)
-            drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(sw))
-            drawArc(color, -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
-            if (progress > 1.0) drawArc(Color(0xFFE11D48), -90f, 360f * ((progress - 1).toFloat().coerceIn(0f, 1f)), false, Offset(inset, inset), arcSize, style = Stroke(sw / 2, cap = StrokeCap.Round))
-        }
+        TickGauge(progress, color, Modifier.fillMaxSize(), if (size < 70.dp) 25 else 41)
         center()
     }
 }
 
 @Composable
-fun Bar(fraction: Double, color: Color, modifier: Modifier = Modifier, height: Dp = 8.dp) {
+fun Bar(fraction: Double, color: Color, modifier: Modifier = Modifier, height: Dp = 6.dp) {
     val s = LocalSteady.current
     Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(height)).background(s.surface2)) {
         Box(Modifier.fillMaxWidth(fraction.toFloat().coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(height)).background(color))
@@ -80,9 +103,9 @@ fun Bar(fraction: Double, color: Color, modifier: Modifier = Modifier, height: D
 
 @Composable
 fun StatTile(label: String, value: String, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.primary, sub: String? = null) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(tint.copy(alpha = 0.12f)).padding(12.dp)) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(LocalSteady.current.surface2.copy(alpha = 0.6f)).padding(12.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = LocalSteady.current.textDim)
-        Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(value, style = readout(22), maxLines = 1)
         if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = LocalSteady.current.textDim)
     }
 }
@@ -132,7 +155,9 @@ fun LabeledSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, 
 fun <T> ChoiceChips(options: List<T>, selected: T?, label: (T) -> String, onSelect: (T) -> Unit) {
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        options.forEach { o -> FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(label(o)) }) }
+        options.forEach { o -> FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(label(o)) }, shape = RoundedCornerShape(10.dp),
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), selectedLabelColor = MaterialTheme.colorScheme.onSurface),
+            border = FilterChipDefaults.filterChipBorder(true, o == selected, borderColor = LocalSteady.current.hairline, selectedBorderColor = MaterialTheme.colorScheme.primary, selectedBorderWidth = 1.dp)) }
     }
 }
 
@@ -150,3 +175,17 @@ fun EmptyState(title: String, detail: String, action: Pair<String, () -> Unit>? 
 }
 
 fun fmt(v: Double, digits: Int = 1): String = if (v == v.toLong().toDouble()) v.toLong().toString() else "%.${digits}f".format(v)
+
+/** The main thing to do on a screen: accent fill, dark ink, full width. */
+@Composable
+fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val s = LocalSteady.current; val shape = RoundedCornerShape(14.dp)
+    Box(modifier.fillMaxWidth().clip(shape).then(if (enabled) Modifier.background(s.gradient) else Modifier.background(s.surface2)).clickable(enabled, onClick = onClick).padding(vertical = 15.dp), contentAlignment = Alignment.Center) {
+        Text(text, fontWeight = FontWeight.SemiBold, color = if (enabled) s.onAccent else s.textDim)
+    }
+}
+
+/** A screen over the sky: the backdrop is drawn once, behind everything, so screens leave their background out. */
+@Composable
+fun SkyScaffold(topBar: @Composable () -> Unit = {}, bottomBar: @Composable () -> Unit = {}, snackbarHost: @Composable () -> Unit = {}, content: @Composable (PaddingValues) -> Unit) =
+    Scaffold(topBar = topBar, bottomBar = bottomBar, snackbarHost = snackbarHost, containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, content = content)

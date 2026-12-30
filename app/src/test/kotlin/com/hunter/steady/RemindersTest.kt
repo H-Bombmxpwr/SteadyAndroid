@@ -42,4 +42,12 @@ class RemindersTest {
         val moved = Reminders.plan(AppSettings(remindersWeighIn = true, weighInHour = 7), graph, tc)
         assertEquals(setOf("1-$today"), Reminders.toCancel(queued, moved, ms(tc)))
     }
+
+    @Test fun bedtimeComesHalfAnHourAheadOfTomorrowsStart() {
+        val p = graph.plan!!; p.schedule.add(WorkoutScheduleEntry(weekday = today.plusDays(1).swiftWeekday, name = "Run", hour = 6))
+        // Up an hour before a 6:00 run, eight hours back: bed at 9:00 PM.
+        val bed = Reminders.plan(AppSettings(remindersBedtime = true), graph, at(12)).first { it.channel == Reminders.CH_BED && it.at.toLocalDate() == today }
+        assertEquals(20 to 30, bed.at.hour to bed.at.minute); assertTrue(bed.title.startsWith("In bed by"))
+        assertTrue(Reminders.plan(AppSettings(), graph, at(12)).isEmpty())
+    }
 }

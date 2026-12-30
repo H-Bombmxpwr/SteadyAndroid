@@ -383,6 +383,25 @@ class MealPlanEngineTests {
         d.foods.add(breakfast(at(10)))
         assertEquals(Meal.LUNCH, p.suggestedMeal(d, at(12, 15), T.tc))
     }
+
+    /** Dinner used to show twice, once as itself and once as pre-session fuel. */
+    @Test fun aFullDayNeverSharesAMeal() {
+        val p = plan(); p.mealSlots.forEach { it.enabled = true }
+        Meal.entries.filter { m -> p.mealSlots.none { it.meal == m } }.forEach { p.mealSlots.add(MealSlot(meal = it, hour = it.typicalMinutesOfDay / 60, minute = 0)) }
+        for (hour in listOf(5, 9, 14, 18, 20)) for (now in listOf(noon, at(21))) {
+            val d = day(); d.foods.add(food("Pasta", 800, 40, Meal.DINNER, created = at(17, 30)))
+            val r = build(d, p, targets(), listOf(session(hour)), now = now)
+            assertEquals("session at $hour", r.meals.size, r.meals.map { it.meal }.toSet().size)
+            assertTrue(r.meals.none { it.isSynthetic })
+            assertTrue("someone has to do the job at $hour", hour == 5 || r.meals.any { it.role == MealRole.PRE_WORKOUT })
+        }
+    }
+
+    @Test fun foodBeatsAnEarlierSkip() {
+        val d = day(); d.setSkipped(Meal.BREAKFAST, true); d.foods.add(food("Eggs", 300, 20, Meal.BREAKFAST))
+        val b = build(d, plan(), targets()).meals.first { it.meal == Meal.BREAKFAST }
+        assertFalse(b.skipped); assertTrue(b.isLocked)
+    }
 }
 
 class IronCoachTests {

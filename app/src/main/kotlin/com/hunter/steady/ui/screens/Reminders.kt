@@ -53,6 +53,7 @@ fun ReminderSettings(vm: AppViewModel, g: SteadyGraph) {
         if (s.remindersWeighIn) Stepper("Weigh-in time", "${s.weighInHour}:00", { vm.updateSettings { it.copy(weighInHour = maxOf(4, it.weighInHour - 1)) } }, { vm.updateSettings { it.copy(weighInHour = minOf(11, it.weighInHour + 1)) } })
         LabeledSwitch("Hydration nudges", s.remindersWater, { on -> toggle(on) { it.copy(remindersWater = on) } }, "Includes a \"Log a bottle\" button.")
         LabeledSwitch("Workouts (30 min before)", s.remindersWorkouts, { on -> toggle(on) { it.copy(remindersWorkouts = on) } })
+        LabeledSwitch("Bedtime", s.remindersBedtime, { on -> toggle(on) { it.copy(remindersBedtime = on) } }, "Half an hour before you'd need to be in bed for a full night before tomorrow's first plan. A little earlier after a short week, if Health Connect shares your sleep.")
         LabeledSwitch("Supplements", s.remindersSupplements, { on -> toggle(on) { it.copy(remindersSupplements = on) } })
         LabeledSwitch("Streak guard (8 PM if today doesn't count yet)", s.remindersStreak, { on -> toggle(on) { it.copy(remindersStreak = on) } })
         LabeledSwitch("Ongoing status notification", s.ongoingStatus, { on -> toggle(on) { it.copy(ongoingStatus = on) } }, "A quiet, dismissible notification with calories left and protein — Android's closest equivalent to the iPhone Live Activity. No numbers on the lock screen.")

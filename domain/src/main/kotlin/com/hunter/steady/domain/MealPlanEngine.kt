@@ -19,6 +19,8 @@ object MealPlanEngine {
         val isBig: Boolean, val isIronFocus: Boolean, val skipped: Boolean, val isSynthetic: Boolean,
         val isLocked: Boolean, val movedFrom: Int?, val calories: Int, val carbGrams: Int, val proteinGrams: Int,
         val fatGrams: Int, val eatenCalories: Int, val eatenProtein: Int, val why: String, val notes: List<String>,
+        /** Someone dragged it there, rather than training moving it. */
+        val movedByHand: Boolean = false,
     ) {
         val timeString get() = ClockText.format(minutesOfDay)
         val aim get() = if (skipped) "Skipped — spread across the rest of the day" else "Aim to eat about $calories cal"
@@ -28,7 +30,8 @@ object MealPlanEngine {
         val movedNote: String? get() {
             val from = movedFrom ?: return null
             val was = ClockText.format(from)
-            if (isLocked) return "Planned for $was — this is when you actually ate."
+            if (movedByHand && !isLocked) return "Moved from $was."
+            if (isLocked) return "Planned for $was — this is when you ate."
             if (role == MealRole.RECOVERY && from > minutesOfDay) return "Moved up from $was to land in the window after you train."
             return if (from > minutesOfDay) "Moved up from $was so it's cleared before you train."
             else "Pushed back from $was — the day shifted around it."
@@ -42,7 +45,7 @@ object MealPlanEngine {
         val duringLine: String? get() = if (!fuel.needsInWorkoutFuel) null
             else "${fuel.carbsPerHour} g carbs/hr during — about ${fuel.duringCarbs} g across the session"
         val hydrationLine: String get() {
-            var line = "${fuel.fluidOzPerHour} oz/hr"
+            var line = Units.perHour(fuel.fluidOzPerHour.toDouble())
             if (fuel.sodiumMgPerHour > 0) line += " · ${fuel.sodiumMgPerHour} mg sodium/hr"
             if (fuel.fluidIsMeasured) line += " · from your sweat tests"
             return line
@@ -129,7 +132,7 @@ object MealPlanEngine {
         var entries = buildEntries(day, plan, blocks)
         if (entries.isEmpty()) {
             return DayPlan(date, (blocks + skippedBlocks).sortedBy { it.minutesOfDay }.map { Item.SessionItem(it) }, targets,
-                headline(targets, 0, blocks), "No meals are switched on. Add some under Settings → Meal Schedule.",
+                headline(targets, 0, blocks), "No meals are switched on. Add some under Settings → Food → Meal schedule.",
                 emptyList(), iron, duringCarbs)
         }
 
@@ -149,11 +152,11 @@ object MealPlanEngine {
         val lockedFacts = NutritionFacts().also { f -> locked.forEach { f.add(day.facts(it.meal)) } }
 
         val openIndices = entries.indices.filter { !entries[it].skipped && !entries[it].isLocked }
-        val remaining = reconciled(Macros(macros.calories - lockedCalories, macros.carbs - lockedFacts.carbsGrams,
+        val remaining = reconciled(Macros(macros.calories - lockedCalories, macros.carbs - lockedFacts.carbs(targets.netCarbs),
             macros.protein - lockedProtein, macros.fat - lockedFacts.fatGrams))
 
-        if (openIndices.isEmpty()) advisories.add("Every meal today is either eaten or skipped. Nothing left to plan — the numbers below are what actually went in.")
-        else if (remaining.calories <= 0) advisories.add("Today's budget is already spent. What's left of the plan is protein and vegetables — it isn't a failed day, it's just a full one.")
+        if (openIndices.isEmpty()) advisories.add("Every meal today is eaten or skipped. The numbers below are what you ate.")
+        else if (remaining.calories <= 0) advisories.add("Today's budget is already spent. What's left of the plan is protein and vegetables.")
 
         allocate(entries, openIndices, remaining, macros, maxOf(1, plan.activeMealSlots.size), advisories)
 
@@ -206,6 +209,8 @@ object MealPlanEngine {
     ) {
         var isLocked = false
         var shiftedFrom: Int? = null
+        /** Dragged to a time on purpose. Training works around it, not the other way round. */
+        var pinned = false
         var role = MealRole.NORMAL
         var isBig = false
         var isIronFocus = false
@@ -227,7 +232,7 @@ object MealPlanEngine {
         val calories: Double get() = lockedCalories?.toDouble() ?: (carbs * 4 + protein * 4 + fat * 9)
 
         fun copy(): Entry = Entry(id, meal, label, minutesOfDay, weight, skipped, isSynthetic).also {
-            it.isLocked = isLocked; it.shiftedFrom = shiftedFrom; it.role = role; it.isBig = isBig; it.isIronFocus = isIronFocus
+            it.isLocked = isLocked; it.shiftedFrom = shiftedFrom; it.pinned = pinned; it.role = role; it.isBig = isBig; it.isIronFocus = isIronFocus
             it.carbFloor = carbFloor; it.proteinFloor = proteinFloor; it.carbs = carbs; it.protein = protein; it.fat = fat
             it.eatenCalories = eatenCalories; it.eatenProtein = eatenProtein; it.lockedCalories = lockedCalories
         }
@@ -235,24 +240,31 @@ object MealPlanEngine {
         fun finish(blocks: List<SessionBlock>, ironNote: String): MealTarget {
             val notes = mutableListOf<String>()
             if (isIronFocus && ironNote.isNotEmpty()) notes.add(ironNote)
-            shiftedFrom?.let { from ->
+            shiftedFrom?.takeIf { !pinned }?.let { from ->
                 val t = ClockText.format(from)
                 notes.add(if (from > minutesOfDay) "Normally $t — moved so it has time to clear before training."
                 else "Normally $t — moved because you're training then.")
             }
-            if (role == MealRole.PRE_WORKOUT) notes.add("Keep the fat and fiber low here — both slow the stomach down, and that's the last thing you want at the start line.")
+            if (role == MealRole.PRE_WORKOUT) notes.add("Keep the fat and fiber low here, because both slow digestion.")
             return MealTarget(id, meal, label, minutesOfDay, role, isBig, isIronFocus, skipped, isSynthetic, isLocked, shiftedFrom,
                 calories.roundToIntSwift(), carbs.roundToIntSwift(), protein.roundToIntSwift(), fat.roundToIntSwift(),
-                eatenCalories, eatenProtein, why(this, blocks), notes)
+                eatenCalories, eatenProtein, why(this, blocks), notes, pinned)
         }
     }
 
     private fun buildEntries(day: DayLog, plan: Plan, blocks: List<SessionBlock>): MutableList<Entry> {
         val baseLead = maxOf(15, plan.preSessionLeadMinutes)
         var entries = plan.activeMealSlots.map {
-            Entry("slot-${it.meal.raw}", it.meal, it.label, it.minutesOfDay, maxOf(0.1, it.share), day.isSkipped(it.meal), false)
+            Entry("slot-${it.meal.raw}", it.meal, it.label, it.minutesOfDay, maxOf(0.1, it.share),
+                // Food in it is a better answer than an earlier "skip".
+                day.isSkipped(it.meal) && day.calories(it.meal) == 0, false)
         }.toMutableList()
         day.wakeMinutesOfDay?.let { entries = recompressed(entries, it) }
+        for (e in entries) {
+            val to = day.movedTime(DayLog.moveKey(e.meal)) ?: continue
+            if (to != e.minutesOfDay) e.shiftedFrom = e.minutesOfDay
+            e.minutesOfDay = to; e.pinned = true
+        }
         entries = shiftedAroundTraining(entries, blocks, day.wakeMinutesOfDay, baseLead)
         entries = pulledIntoRecovery(entries, blocks)
 
@@ -260,7 +272,7 @@ object MealPlanEngine {
             val start = block.minutesOfDay; val end = block.endMinutesOfDay
             if (block.fuel.preCarbs > 0) {
                 val hasPre = entries.any { !it.skipped && it.minutesOfDay <= start && it.minutesOfDay >= start - maxOf(PRE_WORKOUT_WINDOW_MINUTES, baseLead) }
-                if (!hasPre) {
+                if (!hasPre && hasFreeMeal(entries)) {
                     val earliest = maxOf(EARLIEST_TOP_UP_MINUTES, day.wakeMinutesOfDay ?: 0)
                     val latest = snapped(start - MINIMUM_TOP_UP_LEAD, Rounding.DOWN)
                     val at = minOf(latest, maxOf(snapped(earliest, Rounding.UP), snapped(start - baseLead, Rounding.DOWN)))
@@ -270,7 +282,7 @@ object MealPlanEngine {
             if (block.fuel.recoveryProtein > 0 || block.fuel.recoveryCarbs > 0) {
                 val window = recoveryWindow(block.session.intensity)
                 val hasPost = entries.any { !it.skipped && it.minutesOfDay >= end && it.minutesOfDay <= end + window }
-                if (!hasPost) {
+                if (!hasPost && hasFreeMeal(entries)) {
                     val at = minOf(23 * 60 + 30, snapped(end + SYNTHETIC_RECOVERY_OFFSET_MINUTES, Rounding.UP))
                     entries.add(Entry("recovery-${block.id}", availableMeal(at, entries.map { it.meal }.toSet()), "Recovery Snack", at, 0.55, false, true))
                 }
@@ -285,7 +297,7 @@ object MealPlanEngine {
         val floor = maxOf(EARLIEST_MEAL_MINUTES, wake?.let { it + 15 } ?: EARLIEST_MEAL_MINUTES)
         fun clash(time: Int, lead: Int) = blocks.firstOrNull { time > it.minutesOfDay - lead && time < it.endMinutesOfDay + POST_SESSION_GAP }
         for (e in result) {
-            if (e.skipped) continue
+            if (e.skipped || e.pinned) continue
             val original = e.minutesOfDay
             var time = original
             val lead = e.digestionLead(baseLead)
@@ -309,7 +321,7 @@ object MealPlanEngine {
         val result = entries.sortedBy { it.minutesOfDay }.toMutableList()
         for (i in 1 until result.size) {
             val e = result[i]
-            if (e.skipped || e.isLocked) continue
+            if (e.skipped || e.isLocked || e.pinned) continue
             val earliest = result[i - 1].minutesOfDay + MINIMUM_MEAL_GAP
             if (e.minutesOfDay >= earliest) continue
             var time = snapped(earliest, Rounding.UP)
@@ -332,7 +344,7 @@ object MealPlanEngine {
             if (result.any { !it.skipped && it.minutesOfDay >= end && it.minutesOfDay <= end + window }) continue
             val i = result.indices.firstOrNull {
                 val e = result[it]
-                !e.skipped && !e.isLocked && e.minutesOfDay > end + window && e.minutesOfDay <= end + window + RECOVERY_PULL_REACH
+                !e.skipped && !e.isLocked && !e.pinned && e.minutesOfDay > end + window && e.minutesOfDay <= end + window + RECOVERY_PULL_REACH
             } ?: continue
             val floor = if (i > 0) result[i - 1].minutesOfDay + MINIMUM_MEAL_GAP else end
             val target = snapped(maxOf(end + SYNTHETIC_RECOVERY_OFFSET_MINUTES, floor), Rounding.UP)
@@ -366,6 +378,9 @@ object MealPlanEngine {
         return kept
     }
 
+    /** A meal no entry has yet, for an invented slot to log under. */
+    private fun hasFreeMeal(entries: List<Entry>) = entries.map { it.meal }.toSet().size < Meal.entries.size
+
     private fun availableMeal(minutes: Int, taken: Set<Meal>): Meal {
         val free = Meal.entries.filter { it !in taken }
         val suggested = Meal.suggested(minutes)
@@ -393,11 +408,14 @@ object MealPlanEngine {
         for (block in blocks) {
             val start = block.minutesOfDay; val end = block.endMinutesOfDay
             if (block.fuel.preCarbs > 0) {
+                // With every meal taken there's no slot to invent, so the nearest one before it does the job.
                 entries.filter { !it.skipped && it.minutesOfDay <= start && it.minutesOfDay >= start - maxOf(PRE_WORKOUT_WINDOW_MINUTES, baseLead) }
+                    .ifEmpty { if (hasFreeMeal(entries)) emptyList() else entries.filter { !it.skipped && it.minutesOfDay <= start } }
                     .maxByOrNull { it.minutesOfDay }?.let { it.role = MealRole.PRE_WORKOUT; it.carbFloor = maxOf(it.carbFloor, block.fuel.preCarbs.toDouble()) }
             }
             if (block.fuel.recoveryProtein > 0 || block.fuel.recoveryCarbs > 0) {
                 entries.filter { !it.skipped && it.minutesOfDay >= end && it.minutesOfDay <= end + recoveryWindow(block.session.intensity) }
+                    .ifEmpty { if (hasFreeMeal(entries)) emptyList() else entries.filter { !it.skipped && it.minutesOfDay >= end } }
                     .minByOrNull { it.minutesOfDay }?.let {
                         it.role = MealRole.RECOVERY
                         it.carbFloor = maxOf(it.carbFloor, block.fuel.recoveryCarbs.toDouble())
@@ -447,7 +465,7 @@ object MealPlanEngine {
         if (floorTotal > floorCeiling && floorTotal > 0) {
             val factor = floorCeiling / floorTotal
             carbFloors = carbFloors.map { it * factor }
-            advisories.add("Today's carb target doesn't quite cover what the session itself asks for. The fuel around training has been scaled to fit — if this is a regular thing, the day's target is the number to raise, not the meals.")
+            advisories.add("Today's carb target doesn't cover what the session needs, so the fuel around it was scaled down. If this happens often, raise the day's target.")
         }
         val carbCeilings = openIndices.mapIndexed { n, i -> maxOf(carbFloors[n], dayTotal.carbs * ceilingShare(i)) }
         val carbResult = distribute(maxOf(0.0, remaining.carbs), weights, carbFloors, carbCeilings)
@@ -460,7 +478,7 @@ object MealPlanEngine {
             entries[i].protein = proteinResult.first[n]; entries[i].carbs = carbResult.first[n]; entries[i].fat = fatResult.first[n]
         }
         val overflow = carbResult.second * 4 + proteinResult.second * 4 + fatResult.second * 9
-        if (overflow > 150) advisories.add("About ${overflow.roundToIntSwift()} calories more than fits sensibly in the meals you have left. Don't force it into one sitting — eat what you can, and let the day be a little short. Adding a snack slot would give it somewhere to go.")
+        if (overflow > 150) advisories.add("About ${overflow.roundToIntSwift()} calories more than fits sensibly in the meals you have left. Eat what you can. Adding a snack would make room for the rest.")
     }
 
     /** Water-filling distribution; returns (allocation, overflow). */
@@ -498,7 +516,7 @@ object MealPlanEngine {
 
     private fun why(e: Entry, blocks: List<SessionBlock>): String {
         if (e.skipped) return "Skipped. Its share went to the meals still ahead of you."
-        if (e.isLocked) return "Already eaten — the rest of the day is planned around what actually went in."
+        if (e.isLocked) return "Already eaten. The rest of the day is planned around it."
         return when (e.role) {
             MealRole.PRE_WORKOUT -> {
                 val session = blocks.firstOrNull { it.minutesOfDay >= e.minutesOfDay }
@@ -506,9 +524,9 @@ object MealPlanEngine {
                 val whenText = if (gap >= 60) "about ${gap / 60} hr${if (gap % 60 >= 30) "½" else ""} before" else "$gap min before"
                 "This one sits $whenText your session — carbs are the priority, and they need time to land."
             }
-            MealRole.RECOVERY -> "Straight after the session, while the muscle is still primed for it. Carbs to refill, protein to repair."
+            MealRole.RECOVERY -> "Straight after the session. Carbs to refill, protein to repair."
             MealRole.NORMAL -> when {
-                e.isBig -> "The meal you're planning around. Everything else today shrank to make room for it."
+                e.isBig -> "The meal you're planning around. The others are smaller to make room for it."
                 e.isSynthetic -> "Added because the training needed fuel here and no scheduled meal was close enough."
                 else -> "A normal meal — carbs, protein, and fat in the day's usual proportions."
             }
@@ -532,10 +550,10 @@ object MealPlanEngine {
             val names = skipped.joinToString(" and ") { it.label.lowercase() }
             return "${names.take(1).uppercase()}${names.drop(1)} skipped — spread across what's left."
         }
-        if (day.wakeMinutesOfDay != null) return "Late start — the day's food is packed into the hours you've actually got."
+        if (day.wakeMinutesOfDay != null) return "Late start, so the day's food is spread over the hours left."
         val first = blocks.firstOrNull()
         if (first != null && first.fuel.needsInWorkoutFuel) return "Fuel is built around ${first.session.name.lowercase()} — eat before it, refill after."
-        return "Targets are aims, not quotas. Close enough is the goal."
+        return "Close to these targets is fine."
     }
 
     // MARK: Convenience
@@ -544,14 +562,15 @@ object MealPlanEngine {
         if (date != tc.dayOf(now)) return sessions
         val nowMinutes = tc.minutesOfDay(now)
         fun ateDuring(start: Int, end: Int) = day.foods.any {
-            if (tc.dayOf(it.occurredAt) != date) false else { val m = tc.minutesOfDay(it.occurredAt); m >= start && m < end }
+            // A gel at the start time means they are training.
+            if (it.workoutKey != null || tc.dayOf(it.occurredAt) != date) false else { val m = tc.minutesOfDay(it.occurredAt); m >= start && m < end }
         }
         var cursor = snapped(nowMinutes, Rounding.UP)
         val result = sessions.toMutableList()
         val order = sessions.indices.sortedWith(compareBy({ sessions[it].hour }, { sessions[it].minute }))
         for (i in order) {
             val s = sessions[i]
-            if (s.completed || day.isWorkoutSkipped(s.skipKey)) continue
+            if (s.completed || day.isWorkoutSkipped(s.skipKey) || day.foods.any { it.workoutKey == s.skipKey }) continue
             val start = s.hour * 60 + s.minute; val end = start + s.minutes
             val overdue = nowMinutes >= end || (nowMinutes > start && ateDuring(start, minOf(end, nowMinutes + 1)))
             if (!overdue) continue
@@ -567,8 +586,7 @@ object MealPlanEngine {
     fun planFor(date: LocalDate, day: DayLog, planModel: Plan, profile: UserProfile, targets: DailyTargets,
                 weather: WeatherContext? = null, cyclePhase: CyclePhase? = null, now: Instant, tc: TimeContext): DayPlan {
         planModel.ensureMealSchedule()
-        val sweat = planModel.sweatProfile(zone = tc.zone)
-        fun fuel(s: TrainingSession) = FuelingEngine.plan(s, planModel.currentWeight, sweat,
+        fun fuel(s: TrainingSession) = FuelingEngine.plan(s, planModel.currentWeight, planModel.sweatProfile(s.category, s.intensity, tc.zone),
             if (planModel.weatherAwareFueling) weather else null, cyclePhase)
         val (paired, unmatched) = TrainingSession.reconciled(planModel.bookedSessions(date), day.workouts, tc.zone)
         val everything = runningLate(paired + unmatched.filter { it.minutes > 0 }.map { TrainingSession.of(it, tc.zone) }, day, date, now, tc)

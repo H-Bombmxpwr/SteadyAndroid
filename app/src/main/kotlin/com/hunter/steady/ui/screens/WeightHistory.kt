@@ -94,20 +94,20 @@ private fun WeightHistory(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) {
 
     viewing?.let { (d, p) -> PhotoViewer(store, d, p, history.firstOrNull { it.date == d }?.weight) { viewing = null } }
 
-    Scaffold(topBar = { BackTopBar("Weight history", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("Weight history", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { ChoiceChips(WeightRange.entries, range, { it.label }) { range = it; selected = null } }
+            item { TextTabs(WeightRange.entries, range, { it.label }, spread = true) { range = it; selected = null } }
             item {
                 SteadyCard(tint = Tints.weight) {
                     if (weighIns.isEmpty()) { Dim("No weigh-ins in this range yet."); return@SteadyCard }
                     val sel = selected?.let { d -> inRange.firstOrNull { it.date == d } } ?: weighIns.first()
                     // The selected (or latest) day, then the graph.
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text(sel.weight?.let { "${fmt(it)} lb" } ?: "No weigh-in", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text(sel.weight?.let { Units.weight(it) } ?: "No weigh-in", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(8.dp))
                         Dim(sel.date.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")))
                     }
-                    Dim(listOfNotNull(sel.trend?.let { "trend ${fmt(it)} lb" }, sel.change?.let { changeText(it) + " vs previous" }).joinToString(" · "))
+                    Dim(listOfNotNull(sel.trend?.let { "trend ${Units.weight(it)}" }, sel.change?.let { changeText(it) + " vs previous" }).joinToString(" · "))
                     Spacer(Modifier.height(8.dp))
                     WeightChart(weighIns.reversed(), start, today, sel.date,
                         goal = plan.goalWeight.takeIf { profile.mode.tracksGoalWeight },
@@ -132,8 +132,8 @@ private fun WeightHistory(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) {
                 val ws = weighIns.mapNotNull { it.weight }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatTile("Change", changeText(ws.first() - ws.last()), Modifier.weight(1f), Tints.weight, "${weighIns.size} weigh-in${if (weighIns.size == 1) "" else "s"}")
-                    StatTile("Lowest", "${fmt(ws.min())}", Modifier.weight(1f), Tints.supplement, "lb")
-                    StatTile("Highest", "${fmt(ws.max())}", Modifier.weight(1f), Tints.food, "lb")
+                    StatTile("Lowest", Units.weightValue(ws.min()), Modifier.weight(1f), Tints.supplement, Units.weightUnit)
+                    StatTile("Highest", Units.weightValue(ws.max()), Modifier.weight(1f), Tints.food, Units.weightUnit)
                 }
             }
             item { SectionHeader("Every entry", Icons.Default.History, Tints.weight) }
@@ -146,10 +146,10 @@ private fun WeightHistory(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(d.date.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")), fontWeight = FontWeight.SemiBold)
-                            Dim(listOfNotNull(d.trend?.let { "trend ${fmt(it)}" }, if (d.photos.isNotEmpty()) "${d.photos.size} photo${if (d.photos.size == 1) "" else "s"}" else null).joinToString(" · ").ifEmpty { "Photo only" })
+                            Dim(listOfNotNull(d.trend?.let { "trend ${Units.weightValue(it)}" }, if (d.photos.isNotEmpty()) "${d.photos.size} photo${if (d.photos.size == 1) "" else "s"}" else null).joinToString(" · ").ifEmpty { "Photo only" })
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(d.weight?.let { "${fmt(it)} lb" } ?: "—", fontWeight = FontWeight.Bold)
+                            Text(d.weight?.let { Units.weight(it) } ?: "—", fontWeight = FontWeight.Bold)
                             d.change?.let { c -> Text(changeText(c), style = MaterialTheme.typography.bodySmall,
                                 color = when { c < 0 -> Tints.supplement; c > 0 -> Tints.warn; else -> LocalSteady.current.textDim }) }
                         }
@@ -165,7 +165,7 @@ private fun WeightHistory(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) {
     }
 }
 
-private fun changeText(c: Double) = when { c > 0.05 -> "+${fmt(c)} lb"; c < -0.05 -> "−${fmt(-c)} lb"; else -> "±0 lb" }
+private fun changeText(c: Double) = "${Units.weightChange(c)} ${Units.weightUnit}"
 
 private fun nearestPhoto(days: List<WeightDay>, to: LocalDate): WeightDay? =
     days.filter { it.photos.isNotEmpty() }.minByOrNull { kotlin.math.abs(it.date.toEpochDay() - to.toEpochDay()) }
@@ -178,7 +178,7 @@ private fun PhotoStrip(store: PhotoStore, date: LocalDate, photos: List<PhotoEnt
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LocalSteady.current.surface2).clickable(onClick = onUnlock).padding(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Lock, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-            Text("${photos.size} progress photo${if (photos.size == 1) "" else "s"} — tap to unlock", style = MaterialTheme.typography.bodySmall)
+            Text("${photos.size} progress photo${if (photos.size == 1) "" else "s"}, tap to unlock", style = MaterialTheme.typography.bodySmall)
         }
         return
     }
@@ -202,7 +202,7 @@ private fun PhotoViewer(store: PhotoStore, date: LocalDate, photo: PhotoEntry, w
                 bmp?.let { Image(it.asImageBitmap(), "Progress photo from $date", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f)).padding(16.dp)) {
                     Text(date.format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")), color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold)
-                    weight?.let { Text("${fmt(it)} lb", color = androidx.compose.ui.graphics.Color.White) }
+                    weight?.let { Text(Units.weight(it), color = androidx.compose.ui.graphics.Color.White) }
                 }
                 IconButton(onClick = onClose, Modifier.align(Alignment.TopEnd).padding(8.dp)) { Icon(Icons.Default.Close, "Close", tint = androidx.compose.ui.graphics.Color.White) }
             }
@@ -227,7 +227,7 @@ private fun WeightChart(points: List<WeightDay>, start: LocalDate, end: LocalDat
         return points.minByOrNull { kotlin.math.abs(it.date.toEpochDay() - day) }?.date
     }
     Canvas(Modifier.fillMaxWidth().height(200.dp)
-        .semantics { contentDescription = "Weight from ${points.firstOrNull()?.weight?.let { fmt(it) }} to ${points.lastOrNull()?.weight?.let { fmt(it) }} pounds; selected ${selected}" }
+        .semantics { contentDescription = "Weight from ${points.firstOrNull()?.weight?.let { Units.weight(it) }} to ${points.lastOrNull()?.weight?.let { Units.weight(it) }}; selected ${selected}" }
         .pointerInput(points) { detectTapGestures { o -> nearest(o.x / size.width)?.let(onSelect) } }
         .pointerInput(points) { detectHorizontalDragGestures { change, _ -> nearest(change.position.x / size.width)?.let(onSelect) } }) {
         val padTop = 14f
@@ -245,5 +245,5 @@ private fun WeightChart(points: List<WeightDay>, start: LocalDate, end: LocalDat
             p.weight?.let { drawCircle(onSurface, 9f, Offset(x(p.date), y(it))); drawCircle(line, 6f, Offset(x(p.date), y(it))) }
         }
     }
-    Row { Dim("${fmt(lo, 0)}–${fmt(hi, 0)} lb") }
+    Row { Dim("${Units.weightValue(lo, 0..0)}–${Units.weight(hi, 0..0)}") }
 }

@@ -17,19 +17,23 @@ class GraphMapperTest {
     private fun fullGraph(): SteadyGraph {
         val p = Plan(createdAt = now, startDate = today.minusDays(10), startingWeight = 200.0, goalWeight = 180.0, paceLbsPerWeek = 1.0, proteinTargetGrams = 150)
         p.calorieBudgetOverride = 2100; p.preferredStores.add("Aldi"); p.dislikedFoods.add("Olives"); p.disabledGoalsRaw.add("photo")
+        p.waterStep = 8.4535; p.macroGoals = MacroGoals(carbs = 200, days = mapOf(2 to MacroGoals.Day(calorieShift = 200)))
+        p.trainingFeeds = listOf(TrainingFeedLink("Intervals", "https://intervals.icu/feed.ics", 5L)); p.ignoredHealthIDs.add("hc-1")
         p.updateFoodPlanning { it.copy(allergies = listOf("Peanuts"), householdPortions = 1.0) }
-        val d = p.ensureDay(today); d.weight = 199.2; d.waterOunces = 40; d.takenSupplements.add("D3"); d.skippedMealsRaw.add("lunch"); d.bigMealRaw = "dinner"
+        val d = p.ensureDay(today); d.weight = 199.2; d.addWater(40.25); d.setMovedTime("meal:lunch", 780); d.takenSupplements.add("D3"); d.skippedMealsRaw.add("lunch"); d.bigMealRaw = "dinner"
         d.foods.add(FoodLog(name = "Eggs", calories = 140, proteinGrams = 12, grams = 100.0, meal = Meal.BREAKFAST, createdAt = now, eatenAt = now.minusSeconds(3600),
             planningOpID = "op-1", partialNutrition = true, facts = NutritionFacts(carbsGrams = 1.0, fatGrams = 10.0, ironMg = 1.8),
             portionUnit = "cup", portionUnitGrams = 180.0))
+        d.foods.add(FoodLog(name = "Gel", calories = 100, proteinGrams = 0, createdAt = now, workoutKey = "lift|7:0|50"))
         val w = WorkoutLog(name = "Lift", minutes = 50, category = WorkoutCategory.STRENGTH, intensity = WorkoutIntensity.HARD, startHour = 7, startMinute = 15, createdAt = now, healthKitID = "hc-9", scheduledKey = "lift|7:0|50")
-        w.sets.add(SetLog(exerciseName = "Barbell Squat", setIndex = 0, reps = 5, weightLbs = 225.0, createdAt = now)); d.workouts.add(w)
+        w.sets.add(SetLog(exerciseName = "Barbell Squat", setIndex = 0, reps = 5, weightLbs = 225.0, createdAt = now, superset = "s1")); d.workouts.add(w)
+        w.recordedCalories = 310; w.recordedMiles = 2.5; w.recordedHeartRate = 141; w.effort = 7; w.effortNote = "Good"
         d.photos.add(PhotoEntry(filename = "a.jpg", createdAt = now))
-        val pr = WorkoutPreset(name = "Legs", category = WorkoutCategory.STRENGTH, createdAt = now); pr.exercises.add(PresetExercise(name = "Barbell Squat", repRangeLow = 5, repRangeHigh = 8)); p.presets.add(pr)
+        val pr = WorkoutPreset(name = "Legs", category = WorkoutCategory.STRENGTH, createdAt = now, importFingerprint = "fp"); pr.exercises.add(PresetExercise(name = "Barbell Squat", repRangeLow = 5, repRangeHigh = 8, superset = "s1", restSeconds = 120)); p.presets.add(pr)
         p.schedule.add(WorkoutScheduleEntry(weekday = 2, name = "Legs", calendarEventID = "77"))
         p.supplements.add(Supplement(name = "D3", frequency = SupplementFrequency.WEEKLY, weekday = 4, createdAt = now))
         p.measurements.add(MeasurementLog(date = today, waist = 34.5)); p.labs.add(LabResult(date = today, ferritin = 22.0, a1c = 5.4))
-        p.plannedWorkouts.add(PlannedWorkout(date = today, name = "Ride", source = "trainingpeaks", externalID = "uid-1", tss = 80.0, createdAt = now))
+        p.plannedWorkouts.add(PlannedWorkout(date = today, name = "Ride", source = "trainingpeaks", externalID = "uid-1", tss = 80.0, createdAt = now, workoutBuilt = true))
         p.sweatTests.add(SweatTest(date = now, preWeightLbs = 150.0, postWeightLbs = 148.5, fluidOunces = 16.0, minutes = 60, tempF = 70.0, createdAt = now))
         p.cycles.add(CycleEntry(startDate = today.minusDays(3), flow = CycleFlow.HEAVY, symptoms = mutableListOf("Cramps"), createdAt = now))
         p.ensureMealSchedule(); p.customExercises.add(CustomExercise(name = "Sled push", steps = mutableListOf("Push"), createdAt = now))
@@ -64,15 +68,25 @@ class GraphMapperTest {
 
     @Test fun unknownFieldsAreNotZeroAndNullsStayNull() {
         val g = GraphMapper.toGraph(GraphMapper.toRows(fullGraph()) { 1L })
-        val f = g.plan!!.days.single().foods.single()
+        val f = g.plan!!.days.single().foods.single { it.name == "Eggs" }
         assertTrue(f.partialNutrition); assertEquals(1.8, f.facts.ironMg, 0.0)
         assertNull(g.plan!!.labs.single().ldl)
         assertEquals(listOf("Peanuts"), g.plan!!.foodPlanning.allergies)
         assertEquals(500, g.assignments.single().perServing.calories); assertEquals(1.0, g.assignments.single().householdPortions, 0.0)
     }
 
+    @Test fun whatSchema4AddedSurvives() {
+        val p = GraphMapper.toGraph(GraphMapper.toRows(fullGraph()) { 1L }).plan!!; val d = p.days.single(); val w = d.workouts.single()
+        assertEquals(8.4535, p.waterStep, 1e-9); assertEquals(40.25, d.water, 1e-9); assertEquals(780, d.movedTime("meal:lunch"))
+        assertEquals(200, p.macroGoals.carbs); assertEquals(200, p.macroGoals.day(2).calorieShift); assertEquals("Intervals", p.trainingFeeds.single().name); assertEquals(listOf("hc-1"), p.ignoredHealthIDs)
+        assertEquals(310, w.recordedCalories); assertEquals(2.5, w.recordedMiles!!, 0.0); assertEquals(141, w.recordedHeartRate); assertEquals(7, w.effort); assertEquals("Good", w.effortNote); assertEquals("s1", w.sets.single().superset)
+        assertEquals("lift|7:0|50", d.foods.single { it.name == "Gel" }.workoutKey)
+        val pr = p.presets.first { it.name == "Legs" }; assertEquals("fp", pr.importFingerprint); assertEquals(120, pr.exercises.single().restSeconds); assertEquals("s1", pr.exercises.single().superset)
+        assertTrue(p.plannedWorkouts.single().workoutBuilt)
+    }
+
     @Test fun portionUnitSurvivesRoundTrip() {
-        val f = GraphMapper.toGraph(GraphMapper.toRows(fullGraph()) { 1L }).plan!!.days.single().foods.single()
+        val f = GraphMapper.toGraph(GraphMapper.toRows(fullGraph()) { 1L }).plan!!.days.single().foods.single { it.name == "Eggs" }
         assertEquals("cup", f.portionUnit); assertEquals(180.0, f.portionUnitGrams!!, 0.0)
     }
 

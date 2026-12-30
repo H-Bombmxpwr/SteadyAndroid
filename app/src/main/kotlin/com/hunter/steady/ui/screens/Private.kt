@@ -57,7 +57,7 @@ fun LockGate(vm: AppViewModel, area: ProtectedArea, enabled: Boolean, title: Str
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { if (vm.lock.deviceAuthAvailable()) vm.lock.authenticate(activity, area) { ok, m -> if (!ok) error = m } }
-    Scaffold(topBar = { BackTopBar(title, close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar(title, close) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(Icons.Default.Lock, null, Modifier.size(48.dp)); Spacer(Modifier.height(12.dp))
             Text("$title is locked", style = MaterialTheme.typography.titleLarge)
@@ -93,7 +93,7 @@ fun PhotosScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) = LockGate
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { u -> ctx.contentResolver.openInputStream(u)?.use { add(it.readBytes()) } } }
     val d = detail
     if (d != null) {
-        Scaffold(topBar = {
+        SkyScaffold(topBar = {
             BackTopBar("Photo", { detail = null }) {
                 IconButton(onClick = { store.delete(d.filename); vm.mutatePlan { p, _ -> p.days.forEach { it.photos.removeAll { x -> x.id == d.id } } }; detail = null }) { Icon(Icons.Default.Delete, "Delete photo") }
                 IconButton(onClick = { store.share(ctx, d.filename) }) { Icon(Icons.Default.Share, "Export photo") }
@@ -104,12 +104,12 @@ fun PhotosScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) = LockGate
         return@LockGate
     }
     if (comparing && compare.size == 2) {
-        Scaffold(topBar = { BackTopBar("Compare", { comparing = false; compare.clear() }) }) { pad ->
+        SkyScaffold(topBar = { BackTopBar("Compare", { comparing = false; compare.clear() }) }) { pad ->
             Row(Modifier.padding(pad).fillMaxSize()) { compare.forEach { f -> store.load(f, 1024)?.let { Image(it.asImageBitmap(), "Comparison photo", Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Fit) } } }
         }
         return@LockGate
     }
-    Scaffold(topBar = { BackTopBar("Progress photos", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("Progress photos", close) }) { pad ->
         Column(Modifier.padding(pad).padding(horizontal = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = takePhoto) { Icon(Icons.Default.PhotoCamera, null); Text(" Take") }
@@ -148,7 +148,7 @@ fun PhotosScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) = LockGate
 fun CycleScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) = LockGate(vm, ProtectedArea.CYCLE, vm.settings.value.lockCycle, "Cycle", close) {
     val plan = g.plan!!; val status = CycleEngine.status(plan.cycles, vm.today)
     var confirmErase by remember { mutableStateOf(false) }
-    Scaffold(topBar = { BackTopBar("Cycle", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("Cycle", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 SteadyCard(tint = Tints.photo) {

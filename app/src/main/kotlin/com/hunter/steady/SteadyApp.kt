@@ -21,7 +21,11 @@ class AppContainer(val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db = SteadyDatabase.open(context)
     val settings = SettingsStore(context)
-    val repository = SteadyRepository(db) { graph ->
+    val repository = SteadyRepository(db, beforeChange = { g ->
+        val plan = g.plan; val profile = g.profile
+        if (plan != null && profile != null) com.hunter.steady.domain.TargetHistory.update(plan, profile, com.hunter.steady.domain.TimeContext())
+    }) { graph ->
+        settings.current().unitSettings?.let { com.hunter.steady.domain.Units.use = it }
         runCatching { Widgets.publish(context, graph) }
         Reminders.reschedule(context, settings.flow.first(), graph)
     }
@@ -41,7 +45,9 @@ class SteadyApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         container.scope.launch {
+            container.settings.current().unitSettings?.let { com.hunter.steady.domain.Units.use = it }
             container.repository.load()
+            container.repository.graph?.plan?.let { if (com.hunter.steady.domain.TargetHistory.isBehind(it, com.hunter.steady.domain.TimeContext())) container.repository.mutate { } }
             runCatching { Reminders.refresh(this@SteadyApp) } // a force stop wipes every alarm
         }
     }

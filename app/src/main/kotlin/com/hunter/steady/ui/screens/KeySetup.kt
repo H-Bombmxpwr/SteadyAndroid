@@ -13,7 +13,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.hunter.steady.platform.Gemini
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.*
 import kotlinx.coroutines.launch
@@ -22,14 +21,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun KeySetup(vm: AppViewModel, onDone: (() -> Unit)? = null) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val clip = LocalClipboardManager.current
-    val gemini = remember { Gemini(ctx) { vm.settings.value } }
+    val gemini = vm.gemini
     var key by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(gemini.userKey != null) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Turn on AI food logging (free, ~2 minutes)", fontWeight = FontWeight.Bold)
-        Dim("Describe a meal, photograph a plate, or paste a recipe link and Gemini breaks it into foods with full nutrition. It uses your own free Google key, so it stays on your quota.")
+        Text("Turn on AI food logging. It's free and takes about 2 minutes.", fontWeight = FontWeight.Bold)
+        Dim("Describe a meal, photograph a plate, or paste a recipe link and Gemini breaks it into foods with full nutrition. It uses your own free Google key.")
         listOf(
             "Tap \"Open Google AI Studio\" and sign in with any Google account.",
             "Tap \"Get API key\" → \"Create API key\" (any project is fine).",
@@ -54,18 +53,17 @@ fun KeySetup(vm: AppViewModel, onDone: (() -> Unit)? = null) {
             }
         }) { Text("Save & test") }
         status?.let { Text(it, color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
-        Dim("The key is stored encrypted on this phone only — never backed up or shared. Everything else in Steady works without it.")
+        Dim("The key is encrypted on this phone. It's never backed up or shared, and everything else in Steady works without it.")
     }
 }
 
 /** Shown on the dashboard until a key is set or the user dismisses it. */
 @Composable
 fun KeySetupCard(vm: AppViewModel) {
-    val ctx = LocalContext.current
     val s by vm.settings.collectAsState()
-    var configured by remember { mutableStateOf(Gemini(ctx) { vm.settings.value }.isConfigured) }
+    var configured by remember { mutableStateOf(vm.gemini.isConfigured) }
     var open by remember { mutableStateOf(false) }
-    if (configured || s.onboardingAiSkipped) return
+    if (configured || !s.useAI || s.onboardingAiSkipped) return
     SteadyCard(tint = MaterialTheme.colorScheme.primary) {
         if (!open) {
             SectionHeader("Set up AI food logging", Icons.Default.AutoAwesome)

@@ -43,7 +43,7 @@ class Coach(private val gemini: Gemini) {
     private fun prim(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
 
     suspend fun estimate(food: String): Pair<MealItem, Boolean> {
-        val raw = gemini.generateGrounded(buildJsonArray { addJsonObject { put("text", Prompts.estimate(food)) } })
+        val raw = gemini.cached("food", food) { gemini.generateGrounded(buildJsonArray { addJsonObject { put("text", Prompts.estimate(food)) } }, food) }
         val obj = Gemini.extractJSON(raw.text)
         val item = gemini.payloadItems(JsonArray(listOfNotNull(obj["food"]))).firstOrNull() ?: throw AIError.BadResponse
         return item.copy(assumed = prim(obj, "assumed") ?: item.assumed) to raw.grounded

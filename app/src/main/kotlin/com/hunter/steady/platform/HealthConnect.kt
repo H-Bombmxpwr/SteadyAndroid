@@ -33,8 +33,10 @@ class HealthConnect(private val context: Context) {
     }
     private val client by lazy { HealthConnectClient.getOrCreate(context) }
 
+    /** What a watch measured during a workout. Nice to have: workouts come in without them. */
+    private val statPermissions get() = setOf(HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class), HealthPermission.getReadPermission(DistanceRecord::class), HealthPermission.getReadPermission(HeartRateRecord::class))
     val readPermissions = setOf(HealthPermission.getReadPermission(WeightRecord::class), HealthPermission.getReadPermission(StepsRecord::class),
-        HealthPermission.getReadPermission(SleepSessionRecord::class), HealthPermission.getReadPermission(ExerciseSessionRecord::class))
+        HealthPermission.getReadPermission(SleepSessionRecord::class), HealthPermission.getReadPermission(ExerciseSessionRecord::class)) + statPermissions
     val writePermissions = setOf(HealthPermission.getWritePermission(WeightRecord::class), HealthPermission.getWritePermission(HydrationRecord::class),
         HealthPermission.getWritePermission(NutritionRecord::class), HealthPermission.getWritePermission(ExerciseSessionRecord::class))
     val all get() = readPermissions + writePermissions
@@ -49,17 +51,37 @@ class HealthConnect(private val context: Context) {
         val weights = if (HealthPermission.getReadPermission(WeightRecord::class) in g) readAll(WeightRecord::class, range).map {
             HealthImport.WeightSample(it.metadata.id, it.metadata.dataOrigin.packageName, it.time, it.weight.inPounds) } else emptyList()
         val sessions = if (HealthPermission.getReadPermission(ExerciseSessionRecord::class) in g) readAll(ExerciseSessionRecord::class, range).map {
-            HealthImport.Session(it.metadata.id, it.metadata.dataOrigin.packageName, it.title, it.startTime, it.endTime, category(it.exerciseType)) } else emptyList()
-        val sleep = if (HealthPermission.getReadPermission(SleepSessionRecord::class) in g) HealthImport.sleepByWakeDay(readAll(SleepSessionRecord::class, range).flatMap { s ->
-            if (s.stages.isEmpty()) listOf(HealthImport.SleepInterval(s.startTime, s.endTime, true))
-            else s.stages.map { st -> HealthImport.SleepInterval(st.startTime, st.endTime, st.stage in setOf(SleepSessionRecord.STAGE_TYPE_SLEEPING,
-                SleepSessionRecord.STAGE_TYPE_LIGHT, SleepSessionRecord.STAGE_TYPE_DEEP, SleepSessionRecord.STAGE_TYPE_REM)) }
-        }, tc) else emptyMap()
+            HealthImport.Session(it.metadata.id, it.metadata.dataOrigin.packageName, it.title, it.startTime, it.endTime, category(it.exerciseType), stats(it, g), it.exerciseType in OUTDOORS) } else emptyList()
+        val sleep = if (HealthPermission.getReadPermission(SleepSessionRecord::class) in g) HealthImport.sleepByWakeDay(sleep(days, tc), tc) else emptyMap()
         // Aggregate API: Health Connect de-duplicates multiple step sources (phone + watch) itself.
         val steps = if (HealthPermission.getReadPermission(StepsRecord::class) in g) runCatching {
             client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(tc.startOfDay(tc.today()), end)))[StepsRecord.COUNT_TOTAL]
         }.getOrNull() else null
         return Snapshot(weights, sessions, sleep, steps, readPermissions - g)
+    }
+
+    /** Each stretch asleep or awake, or nothing when sleep isn't allowed. */
+    suspend fun sleep(days: Long, tc: TimeContext): List<HealthImport.SleepInterval> {
+        if (HealthPermission.getReadPermission(SleepSessionRecord::class) !in granted()) return emptyList()
+        return readAll(SleepSessionRecord::class, TimeRangeFilter.between(tc.now().minus(days, ChronoUnit.DAYS), tc.now())).flatMap { s ->
+            if (s.stages.isEmpty()) listOf(HealthImport.SleepInterval(s.startTime, s.endTime, true))
+            else s.stages.map { st -> HealthImport.SleepInterval(st.startTime, st.endTime, st.stage in setOf(SleepSessionRecord.STAGE_TYPE_SLEEPING,
+                SleepSessionRecord.STAGE_TYPE_LIGHT, SleepSessionRecord.STAGE_TYPE_DEEP, SleepSessionRecord.STAGE_TYPE_REM)) }
+        }
+    }
+
+    /** Calories, distance and heart rate the app that recorded this workout wrote alongside it. */
+    private suspend fun stats(s: ExerciseSessionRecord, granted: Set<String>): RecordedStats {
+        if (s.metadata.dataOrigin.packageName == context.packageName) return RecordedStats()
+        val wanted = buildSet {
+            if (HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) add(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
+            if (HealthPermission.getReadPermission(DistanceRecord::class) in granted) add(DistanceRecord.DISTANCE_TOTAL)
+            if (HealthPermission.getReadPermission(HeartRateRecord::class) in granted) add(HeartRateRecord.BPM_AVG)
+        }
+        if (wanted.isEmpty()) return RecordedStats()
+        val r = runCatching { client.aggregate(AggregateRequest(wanted, TimeRangeFilter.between(s.startTime, s.endTime), setOf(s.metadata.dataOrigin))) }.getOrNull() ?: return RecordedStats()
+        return RecordedStats(r[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories?.roundToIntSwift()?.takeIf { it > 0 }, r[DistanceRecord.DISTANCE_TOTAL]?.inMiles?.takeIf { it > 0.01 },
+            r[HeartRateRecord.BPM_AVG]?.toInt()?.takeIf { it > 0 })
     }
 
     private suspend fun <T : Record> readAll(type: kotlin.reflect.KClass<T>, range: TimeRangeFilter): List<T> {
@@ -77,12 +99,14 @@ class HealthConnect(private val context: Context) {
         val recs = mutableListOf<Record>()
         if (day.weight != null && HealthPermission.getWritePermission(WeightRecord::class) in g)
             recs.add(WeightRecord(time = noon, zoneOffset = off, weight = Mass.pounds(day.weight!!), metadata = Metadata.manualEntry("steady-weight-${day.date}", version)))
-        if (day.waterOunces > 0 && HealthPermission.getWritePermission(HydrationRecord::class) in g)
+        if (day.water > 0 && HealthPermission.getWritePermission(HydrationRecord::class) in g)
             recs.add(HydrationRecord(startTime = day.date.atStartOfDay(zone).toInstant(), startZoneOffset = off, endTime = noon, endZoneOffset = off,
-                volume = Volume.fluidOuncesUs(day.waterOunces.toDouble()), metadata = Metadata.manualEntry("steady-water-${day.date}", version)))
+                volume = Volume.fluidOuncesUs(day.water), metadata = Metadata.manualEntry("steady-water-${day.date}", version)))
         if (day.totalCalories > 0 && HealthPermission.getWritePermission(NutritionRecord::class) in g)
             recs.add(NutritionRecord(startTime = day.date.atStartOfDay(zone).toInstant(), startZoneOffset = off, endTime = noon, endZoneOffset = off,
-                energy = Energy.kilocalories(day.totalCalories.toDouble()), protein = Mass.grams(day.totalProtein.toDouble()),
+                energy = Energy.kilocalories(day.totalCalories.toDouble()), protein = Mass.grams(day.totalProtein.toDouble()), totalCarbohydrate = mass(day.totalFacts.carbsGrams), totalFat = mass(day.totalFacts.fatGrams), saturatedFat = mass(day.totalFacts.saturatedFatGrams),
+                dietaryFiber = mass(day.totalFacts.fiberGrams), sugar = mass(day.totalFacts.sugarGrams), sodium = mass(day.totalFacts.sodiumMg / 1000), cholesterol = mass(day.totalFacts.cholesterolMg / 1000),
+                potassium = mass(day.totalFacts.potassiumMg / 1000), calcium = mass(day.totalFacts.calciumMg / 1000), iron = mass(day.totalFacts.ironMg / 1000),
                 metadata = Metadata.manualEntry("steady-nutrition-${day.date}", version)))
         if (HealthPermission.getWritePermission(ExerciseSessionRecord::class) in g)
             day.workouts.filter { it.healthKitID == null && it.minutes > 0 }.forEach { w ->
@@ -92,6 +116,11 @@ class HealthConnect(private val context: Context) {
             }
         if (recs.isNotEmpty()) client.insertRecords(recs)
     }
+
+    /** Nothing logged is unknown, not zero. */
+    private fun mass(grams: Double) = if (grams > 0) Mass.grams(grams) else null
+
+    private val OUTDOORS = setOf(ExerciseSessionRecord.EXERCISE_TYPE_BIKING, ExerciseSessionRecord.EXERCISE_TYPE_HIKING, ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER)
 
     private fun category(type: Int): WorkoutCategory = when (type) {
         ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, ExerciseSessionRecord.EXERCISE_TYPE_BIKING, ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL,

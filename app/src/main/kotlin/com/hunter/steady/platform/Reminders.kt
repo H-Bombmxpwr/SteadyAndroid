@@ -14,7 +14,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.hunter.steady.MainActivity
+import com.hunter.steady.SteadyActivity
 import com.hunter.steady.R
 import com.hunter.steady.SteadyApp
 import com.hunter.steady.data.AppSettings
@@ -33,14 +33,14 @@ import java.time.ZonedDateTime
  */
 object Reminders {
     const val CH_WEIGH = "weighin"; const val CH_WATER = "hydration"; const val CH_WORKOUT = "workouts"; const val CH_STREAK = "streak"
-    const val CH_SUPP = "supplements"; const val CH_PREP = "prep"; const val CH_FRIENDS = "friends"; const val CH_STATUS = "status"
+    const val CH_SUPP = "supplements"; const val CH_PREP = "prep"; const val CH_FRIENDS = "friends"; const val CH_STATUS = "status"; const val CH_BED = "bedtime"; const val CH_REST = "rest"
     const val ACTION_FIRE = "com.hunter.steady.REMINDER"; const val ACTION_WATER = "com.hunter.steady.LOG_WATER"
 
     fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         listOf(CH_WEIGH to "Weigh-in", CH_WATER to "Hydration", CH_WORKOUT to "Workouts", CH_STREAK to "Streak", CH_SUPP to "Supplements",
-            CH_PREP to "Meal prep, thaw & pack", CH_FRIENDS to "Friends", CH_STATUS to "Ongoing status").forEach { (id, name) ->
-            nm.createNotificationChannel(NotificationChannel(id, name, if (id == CH_STATUS) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT)
+            CH_PREP to "Meal prep, thaw & pack", CH_FRIENDS to "Friends", CH_STATUS to "Ongoing status", CH_BED to "Bedtime", CH_REST to "Rest timer").forEach { (id, name) ->
+            nm.createNotificationChannel(NotificationChannel(id, name, when (id) { CH_STATUS -> NotificationManager.IMPORTANCE_LOW; CH_REST -> NotificationManager.IMPORTANCE_HIGH; else -> NotificationManager.IMPORTANCE_DEFAULT })
                 .apply { lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE })
         }
     }
@@ -52,6 +52,7 @@ object Reminders {
 
     /** Days queued ahead, so reminders keep coming even if the nightly refresh is held back. */
     const val DAYS_AHEAD = 3
+    private const val BEDTIME_LEAD = 30L
     private const val PREFS = "steady_reminders"
     private const val ACTION_REFRESH = "com.hunter.steady.REFRESH_REMINDERS"
     private const val REFRESH_HOUR = 3 // before the earliest weigh-in time (4:00)
@@ -72,11 +73,19 @@ object Reminders {
                 if (sp.remind && sp.isDue(day)) out.add(Planned(100 + i, CH_SUPP, "Supplements", "Time for ${sp.name}.", at(sp.hour, sp.minute)))
             }
         }
+        if (s.remindersBedtime) {
+            val sleep = runCatching { FoodJSON.json.decodeFromString(SleepWeek.serializer(), s.sleepWeek) }.getOrDefault(SleepWeek())
+            // From last night: past midnight, that evening's bedtime can still be ahead. This week's short nights only say something about tonight.
+            for (d in -1 until DAYS_AHEAD) {
+                val day = tc.today().plusDays(d.toLong()); val bed = Bedtime.on(g, day, if (d < 1) sleep else SleepWeek(wakes = sleep.wakes), tc) ?: continue
+                out.add(Planned(200, CH_BED, "In bed by ${bed.time}", bed.line(plan.sleepGoalHours), bed.moment(day, tc).atZone(tc.zone).minusMinutes(BEDTIME_LEAD)))
+            }
+        }
         // Today only: whether tomorrow needs saving isn't known yet. The nightly refresh queues each new day's.
         if (s.remindersStreak) {
-            val t = CalorieEngine.targets(profile, plan, tc)
-            val met = plan.dayLog(tc.today())?.let { CalorieEngine.dayCounts(it, plan, t, tc) } ?: false
-            val streak = CalorieEngine.streakStats(plan, t, tc).current
+            val book = TargetBook(profile, plan, tc)
+            val met = plan.dayLog(tc.today())?.let { CalorieEngine.dayCounts(it, plan, book.targets(it.date), tc) } ?: false
+            val streak = CalorieEngine.streakStats(plan, book, tc).current
             if (!met && streak > 0) out.add(Planned(70, CH_STREAK, "Keep your $streak-day streak", "There's still time to log today.", tc.today().atTime(20, 0).atZone(tc.zone)))
         }
         return out
@@ -129,7 +138,7 @@ object Reminders {
     /** Android 12+ needs the user's OK ("Alarms & reminders") for to-the-minute alarms. */
     fun canBeExact(ctx: Context) = Build.VERSION.SDK_INT < 31 || ctx.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
-    private fun setAlarm(ctx: Context, at: Long, pi: PendingIntent) {
+    internal fun setAlarm(ctx: Context, at: Long, pi: PendingIntent) {
         val am = ctx.getSystemService(AlarmManager::class.java)
         // The permission can be withdrawn between the check and the call.
         if (canBeExact(ctx)) try { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi); return } catch (_: SecurityException) {}
@@ -176,13 +185,14 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (Reminders.canPost(ctx)) post(ctx, intent)
                 refresh(app) // queue the days after this one
             }
+            RestTimer.ACTION_OVER -> RestTimer.over(ctx)
             Reminders.ACTION_WATER -> {
                 val op = intent.getStringExtra("op") ?: return
                 val pending = goAsync()
                 app.container.scope.launch {
                     try {
                         if (app.container.repository.graph == null) app.container.repository.load()
-                        app.container.repository.mutate(op) { g -> g.plan?.let { p -> p.ensureDay(TimeContext().today()).waterOunces += maxOf(1, p.waterStepOunces) } }
+                        app.container.repository.mutate(op) { g -> g.plan?.let { p -> p.ensureDay(TimeContext().today()).addWater(p.waterStep) } }
                     } finally { pending.finish() }
                 }
             }
@@ -199,7 +209,7 @@ class ReminderReceiver : BroadcastReceiver() {
     @android.annotation.SuppressLint("MissingPermission") // canPost() checked by the caller
     private fun post(ctx: Context, intent: Intent) {
         Reminders.channels(ctx)
-        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).setData(Uri.parse("steady://today")), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, SteadyActivity::class.java).setData(Uri.parse("steady://today")), PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(ctx, intent.getStringExtra("channel") ?: Reminders.CH_WEIGH).setSmallIcon(R.drawable.ic_stat_steady)
             .setContentTitle(intent.getStringExtra("title")).setContentText(intent.getStringExtra("body")).setContentIntent(open).setAutoCancel(true)
         if (intent.getBooleanExtra("water", false)) {

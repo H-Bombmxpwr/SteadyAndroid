@@ -31,6 +31,8 @@ data class WorkoutDraft(
     /** Epoch millis the workout timer started; null when not timing. */
     val timerStartedAt: Long? = null,
     val sets: List<DraftSet> = emptyList(),
+    /** Exercise (lowercase) → its own rest in seconds. */
+    val rests: Map<String, Int> = emptyMap(),
 ) {
     val localDate: LocalDate get() = LocalDate.parse(date)
     val categoryValue get() = WorkoutCategory.entries.firstOrNull { it.name == category } ?: WorkoutCategory.STRENGTH
@@ -40,10 +42,10 @@ data class WorkoutDraft(
 
 @Serializable
 data class DraftSet(val id: String, val exercise: String, val setIndex: Int, val reps: Int, val weightLbs: Double? = null,
-                    val createdAt: Long, val type: String = SetType.NORMAL.raw) {
-    fun toSet() = SetLog(id, exercise, setIndex, reps, weightLbs, Instant.ofEpochMilli(createdAt), SetType.from(type))
+                    val createdAt: Long, val type: String = SetType.NORMAL.raw, val superset: String? = null, val done: Boolean = false) {
+    fun toSet() = SetLog(id, exercise, setIndex, reps, weightLbs, Instant.ofEpochMilli(createdAt), SetType.from(type), superset)
     companion object {
-        fun of(s: SetLog) = DraftSet(s.id, s.exerciseName, s.setIndex, s.reps, s.weightLbs, s.createdAt.toEpochMilli(), s.type.raw)
+        fun of(s: SetLog, done: Boolean = false) = DraftSet(s.id, s.exerciseName, s.setIndex, s.reps, s.weightLbs, s.createdAt.toEpochMilli(), s.type.raw, s.superset, done)
     }
 }
 

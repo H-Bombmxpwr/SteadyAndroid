@@ -50,6 +50,34 @@ object UsdaFoods {
         }
     }
 
+    /** The foods array for a request, or null on any failure. */
+    private suspend fun foods(body: JsonObject): List<JsonObject>? {
+        if (System.currentTimeMillis() < coolDownUntil) return null
+        val url = "https://api.nal.usda.gov/fdc/v1/foods/search".toHttpUrl().newBuilder().addQueryParameter("api_key", key).build()
+        val (code, text) = try { kotlinx.coroutines.withTimeoutOrNull(8_000) { Http.await(Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).post(body.toString().toRequestBody("application/json".toMediaType())).build()) } }
+            catch (e: java.io.IOException) { null } ?: return null
+        if (code == 429 || code == 403) coolDownUntil = System.currentTimeMillis() + 15 * 60_000
+        if (code != 200) return null
+        return withContext(Dispatchers.Default) { (runCatching { Json.parseToJsonElement(text).jsonObject["foods"] as? JsonArray }.getOrNull())?.mapNotNull { it as? JsonObject } }
+    }
+
+    private val eaten = ConcurrentHashMap<String, List<com.hunter.steady.domain.EverydayFoods.Entry>>()
+    /** Foods as people describe them, without brands or lab samples, and with every portion USDA has weighed. */
+    suspend fun everyday(query: String): List<com.hunter.steady.domain.EverydayFoods.Entry> {
+        val q = FoodSearch.normalize(query).ifBlank { return emptyList() }
+        eaten[q]?.let { return it }
+        val found = foods(buildJsonObject { put("query", q); put("pageSize", 50); putJsonArray("dataType") { add("Survey (FNDDS)") } }) ?: return emptyList()
+        return found.mapNotNull { o -> item(o)?.let { com.hunter.steady.domain.EverydayFoods.Entry(str(o, "description")!!, it, portions(o)) } }.also { if (it.isNotEmpty()) eaten[q] = it }
+    }
+    private fun portions(o: JsonObject) = (o["foodMeasures"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { m ->
+        val t = str(m, "disseminationText"); val g = (m["gramWeight"] as? JsonPrimitive)?.doubleOrNull; if (t != null && g != null && g > 0) com.hunter.steady.domain.FoodPortion(t, g) else null }
+
+    /** The branded food with one of these barcodes; the newest entry when it's listed more than once. */
+    suspend fun barcode(forms: List<String>): FoodItem? = foods(buildJsonObject { put("query", forms.joinToString(" ")); put("pageSize", 10); putJsonArray("dataType") { add("Branded") }; put("sortBy", "publishedDate"); put("sortOrder", "desc") })?.let { exact(forms, it) }
+    /** Any of the words may match in a search, so take only the exact product. */
+    internal fun exact(forms: List<String>, foods: List<JsonObject>): FoodItem? { val want = forms.map { it.trimStart('0') }.toSet()
+        return foods.firstOrNull { o -> str(o, "gtinUpc")?.trimStart('0')?.let { it in want } == true }?.let(::item) }
+
     private fun str(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
     internal fun item(o: JsonObject): FoodItem? {
@@ -66,11 +94,11 @@ object UsdaFoods {
         val branded = str(o, "dataType") == "Branded"
         val brand = if (branded) str(o, "brandName") ?: str(o, "brandOwner") else null
         // FNDDS names say "NFS" (not further specified) — noise for a food log.
-        val name = FoodSearch.displayName(desc.replace(Regex(",\\s*NFS\\b"), ""), brand)
+        val name = FoodSearch.displayName(desc.replace(Regex(",\\s*(NFS\\b|NS as to [^,]*)"), ""), brand)
         val (servingText, servingGrams) = if (branded) {
             val size = (o["servingSize"] as? JsonPrimitive)?.doubleOrNull
             val unit = str(o, "servingSizeUnit")?.lowercase()
-            val grams = size?.takeIf { unit in setOf("g", "grm", "ml", "mlt") }
+            val grams = size?.takeIf { unit in setOf("g", "grm", "ml", "mlt", "mg") /* "MG" is how some of their records spell grams */ }
             val household = str(o, "householdServingFullText")?.let { FoodSearch.cleanName(it) }
             // "1 Frank (49g)" already says its weight — don't add "(49 g)" again.
             val saysGrams = household?.contains(Regex("\\d\\s*(g|grams?)\\b", RegexOption.IGNORE_CASE)) == true

@@ -21,7 +21,7 @@ import com.hunter.steady.ui.components.*
  */
 @Composable
 fun FriendsScreen(vm: AppViewModel, g: SteadyGraph, close: () -> Unit) {
-    Scaffold(topBar = { BackTopBar("Friends", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("Friends", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 SteadyCard {

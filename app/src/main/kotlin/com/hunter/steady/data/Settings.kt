@@ -8,14 +8,17 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import com.hunter.steady.domain.UnitSettings
+import java.util.Locale
 
 private val Context.dataStore by preferencesDataStore(name = "steady_settings")
 
 /** Non-secret preferences, named after the source UserDefaults/AppStorage keys (DATA_MODEL_MAP.md §Settings). */
 data class AppSettings(
-    val palette: String = "emerald",          // theme.palette
-    val appearance: String = "system",        // theme.mode: system | dark | light
+    val palette: String = "sunset",           // theme.palette
+    val appearance: String = "dark",          // theme.mode: system | dark | light
     val hideWeight: Boolean = false,          // privacy.hideWeight
     val fastingEnabled: Boolean = false,      // fasting.enabled
     val fastingTargetHours: Int = 16,         // fasting.targetHours
@@ -45,8 +48,21 @@ data class AppSettings(
     val widgetButtons: String = "",
     val proteinTap: String = "logFood",
     val onboardingAiSkipped: Boolean = false,
+    val units: String = "",                   // units.all: "lb,in,mi,oz,f"; blank until known
+    val starMovement: String = "full",        // sky.movement
+    val appIcon: String = "",                 // ui.appIcon; blank is Sunset, dark
+    val restAuto: Boolean = true,             // lift.rest.auto
+    val restSeconds: Int = 90,                // lift.rest.seconds
+    val dashboardLayouts: String = "",        // JSON, mode → DashboardLayout
+    val finishSetupOpen: Boolean = false,     // setup.finish.open
+    val finishSetupSeen: String = "",         // setup.finish.seen
+    val useAI: Boolean = true,                // ai.enabled
+    val remindersBedtime: Boolean = false,    // reminders.bedtime
+    val sleepWeek: String = "",               // JSON SleepWeek, from Health Connect
+    val badges: String = "",                  // JSON BadgeBook
 ) {
-    val anyReminder get() = remindersWeighIn || remindersWater || remindersStreak || remindersWorkouts || remindersSupplements
+    val anyReminder get() = remindersWeighIn || remindersWater || remindersStreak || remindersWorkouts || remindersSupplements || remindersBedtime
+    val unitSettings get() = com.hunter.steady.domain.UnitSettings.decode(units)
 }
 
 class SettingsStore(private val context: Context) {
@@ -82,12 +98,25 @@ class SettingsStore(private val context: Context) {
         val wB = stringPreferencesKey("widget.buttons")
         val pTap = stringPreferencesKey("widget.protein.tap")
         val aiSkip = booleanPreferencesKey("onboarding.aiSkipped")
+        val look2 = booleanPreferencesKey("theme.look2")
+        val units = stringPreferencesKey("units.all")
+        val stars = stringPreferencesKey("sky.movement")
+        val icon = stringPreferencesKey("ui.appIcon")
+        val restAuto = booleanPreferencesKey("lift.rest.auto")
+        val restSecs = intPreferencesKey("lift.rest.seconds")
+        val dash = stringPreferencesKey("dashboard.layouts")
+        val finOpen = booleanPreferencesKey("setup.finish.open")
+        val finSeen = stringPreferencesKey("setup.finish.seen")
+        val useAI = booleanPreferencesKey("ai.enabled")
+        val rBed = booleanPreferencesKey("reminders.bedtime")
+        val sleep = stringPreferencesKey("sleep.week")
+        val badges = stringPreferencesKey("badges.book")
     }
 
     val flow: Flow<AppSettings> = context.dataStore.data.map { p -> read(p) }
 
     private fun read(p: Preferences) = AppSettings(
-        palette = p[K.palette] ?: "emerald", appearance = p[K.appearance] ?: "system", hideWeight = p[K.hideWeight] ?: false,
+        palette = if (untouchedLook(p)) "sunset" else p[K.palette] ?: "sunset", appearance = if (untouchedLook(p)) "dark" else p[K.appearance] ?: "dark", hideWeight = p[K.hideWeight] ?: false,
         fastingEnabled = p[K.fasting] ?: false, fastingTargetHours = (p[K.fastingHours] ?: 0).let { if (it == 0) 16 else it },
         saltLoss = p[K.salt] ?: "typical", placeholderCleanupDone = p[K.cleanup] ?: false,
         lockPhotos = p[K.lockPhotos] ?: true, lockCycle = p[K.lockCycle] ?: true, lockWeight = p[K.lockWeight] ?: false,
@@ -98,7 +127,18 @@ class SettingsStore(private val context: Context) {
         weatherManualHumidity = p[K.wHum], healthConnectEnabled = p[K.hc] ?: false, calendarSyncId = p[K.cal]?.toLongOrNull(),
         widgetLayoutSmall = p[K.wS] ?: "", widgetLayoutMedium = p[K.wM] ?: "", widgetLayoutLarge = p[K.wL] ?: "",
         widgetButtons = p[K.wB] ?: "", proteinTap = p[K.pTap] ?: "logFood", onboardingAiSkipped = p[K.aiSkip] ?: false,
+        // Someone who has been using Steady keeps pounds and ounces; a new phone starts with its country's.
+        units = p[K.units] ?: (if (p[K.cleanup] == true) UnitSettings.US else UnitSettings.forCountry(Locale.getDefault().country)).encode(),
+        starMovement = p[K.stars] ?: "full", appIcon = p[K.icon] ?: "", restAuto = p[K.restAuto] ?: true, restSeconds = p[K.restSecs] ?: 90,
+        dashboardLayouts = p[K.dash] ?: "", finishSetupOpen = p[K.finOpen] ?: false, finishSetupSeen = p[K.finSeen] ?: "", useAI = p[K.useAI] ?: true,
+        remindersBedtime = p[K.rBed] ?: false, sleepWeek = p[K.sleep] ?: "", badges = p[K.badges] ?: "",
     )
+
+    /**
+     * Any settings change used to write every value, so "emerald, follow the phone" on disk means nobody chose. They get
+     * the new look, as they do on the iPhone.
+     */
+    private fun untouchedLook(p: Preferences) = p[K.look2] != true && p[K.palette] == "emerald" && p[K.appearance] == "system"
 
     suspend fun update(change: (AppSettings) -> AppSettings) {
         context.dataStore.edit { p ->
@@ -116,8 +156,13 @@ class SettingsStore(private val context: Context) {
             if (n.calendarSyncId != null) p[K.cal] = n.calendarSyncId.toString() else p.remove(K.cal)
             p[K.wS] = n.widgetLayoutSmall; p[K.wM] = n.widgetLayoutMedium; p[K.wL] = n.widgetLayoutLarge; p[K.wB] = n.widgetButtons
             p[K.pTap] = n.proteinTap; p[K.aiSkip] = n.onboardingAiSkipped
+            p[K.look2] = true; p[K.units] = n.units; p[K.stars] = n.starMovement; p[K.icon] = n.appIcon; p[K.restAuto] = n.restAuto; p[K.restSecs] = n.restSeconds
+            p[K.dash] = n.dashboardLayouts; p[K.finOpen] = n.finishSetupOpen; p[K.finSeen] = n.finishSetupSeen; p[K.useAI] = n.useAI
+            p[K.rBed] = n.remindersBedtime; p[K.sleep] = n.sleepWeek; p[K.badges] = n.badges
         }
     }
+
+    suspend fun current(): AppSettings = flow.first()
 
     suspend fun clear() { context.dataStore.edit { it.clear() } }
 }

@@ -34,6 +34,8 @@ fun OnboardingScreen(vm: AppViewModel) {
     var sex by rememberSaveable { mutableStateOf(BiologicalSex.MALE) }
     var feet by rememberSaveable { mutableIntStateOf(5) }
     var inches by rememberSaveable { mutableIntStateOf(10) }
+    var heightCm by rememberSaveable { mutableIntStateOf(178) }
+    var units by rememberSaveable { mutableStateOf(Units.use.encode()) }
     var activity by rememberSaveable { mutableStateOf(ActivityLevel.MODERATE) }
     var currentWeight by rememberSaveable { mutableStateOf<Double?>(null) }
     var goalWeight by rememberSaveable { mutableStateOf<Double?>(null) }
@@ -43,7 +45,7 @@ fun OnboardingScreen(vm: AppViewModel) {
     var salt by rememberSaveable { mutableStateOf(SaltLoss.TYPICAL) }
     var autoWeather by rememberSaveable { mutableStateOf(true) }
     var waterGoal by rememberSaveable { mutableIntStateOf(96) }
-    var waterStep by rememberSaveable { mutableIntStateOf(8) }
+    var waterStep by rememberSaveable { mutableDoubleStateOf(8.0) }
     var sleepGoal by rememberSaveable { mutableDoubleStateOf(8.0) }
     var cycleTracking by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var labsEnabled by rememberSaveable { mutableStateOf(false) }
@@ -69,7 +71,9 @@ fun OnboardingScreen(vm: AppViewModel) {
         add(Step.LABS); add(Step.AI); add(Step.PRIVACY)
     }
     val step = steps[minOf(stepIndex, steps.size - 1)]
-    val heightIn = (feet * 12 + inches).toDouble()
+    val heightIn = if (Units.use.length == LengthUnit.CM) heightCm / 2.54 else (feet * 12 + inches).toDouble()
+    fun toCm() { heightCm = ((feet * 12 + inches) * 2.54).roundToIntSwift() }
+    fun fromCm() { val t = (heightCm / 2.54).roundToIntSwift(); feet = t / 12; inches = t % 12 }
     val age = vm.today.year - birthYear
     val plannedPace = when (mode) { AppMode.WEIGHT_LOSS -> pace; AppMode.ATHLETE -> if (eatAtMaintenance) 0.0 else pace; AppMode.GENERAL_HEALTH -> 0.0 }
     val goalsValid = run {
@@ -92,15 +96,15 @@ fun OnboardingScreen(vm: AppViewModel) {
         val g = goalWeight ?: c
         val now = vm.tc.now()
         if (pin.length >= 4 && pin == pinConfirm) vm.lock.setPin(pin)
-        vm.updateSettings { it.copy(saltLoss = salt.raw) }
+        vm.updateSettings { it.copy(saltLoss = salt.raw, finishSetupOpen = true, finishSetupSeen = "") }
         vm.mutate { graph ->
             val profile = UserProfile(createdAt = now, birthDate = java.time.LocalDate.of(birthYear, 6, 15), heightInches = heightIn, sex = sex,
                 activityLevel = activity, mode = mode, generalHealth = generalHealth)
             profile.cycleTracking = cycleTracking == true
             profile.cycleTrackingOffered = cycleRelevant
             val plan = Plan(createdAt = now, startDate = vm.today, startingWeight = c, goalWeight = g, paceLbsPerWeek = plannedPace,
-                waterGoalOunces = waterGoal, waterStepOunces = waterStep, proteinTargetGrams = CalorieEngine.proteinTargetGrams(g))
-            plan.streakMode = streakMode; plan.eatAtMaintenance = eatAtMaintenance; plan.weatherAwareFueling = autoWeather
+                waterGoalOunces = waterGoal, proteinTargetGrams = CalorieEngine.proteinTargetGrams(g))
+            plan.waterStep = roundedWaterStep(waterStep); plan.streakMode = streakMode; plan.eatAtMaintenance = eatAtMaintenance; plan.weatherAwareFueling = autoWeather
             plan.sleepGoalHours = sleepGoal
             if (mode == AppMode.ATHLETE && feedURL.isNotBlank()) plan.trainingPeaksFeedURL = feedURL.trim()
             if (labsEnabled || profile.showsGeneralHealth) {
@@ -114,7 +118,7 @@ fun OnboardingScreen(vm: AppViewModel) {
     }
 
     androidx.activity.compose.BackHandler(enabled = stepIndex > 0) { stepIndex-- }
-    Scaffold { pad ->
+    SkyScaffold { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 20.dp)) {
             LinearProgressIndicator(progress = { (stepIndex + 1f) / steps.size }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             Text(step.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 16.dp))
@@ -134,47 +138,51 @@ fun OnboardingScreen(vm: AppViewModel) {
                         Dim("Used only to estimate your daily calorie burn. Everything stays on this device.")
                         Stepper("Birth year", "$birthYear", { birthYear-- }, { if (birthYear < vm.today.year - 13) birthYear++ })
                         Text("Sex"); ChoiceChips(BiologicalSex.entries, sex, { it.label }) { sex = it }
-                        Stepper("Height (ft)", "$feet ft", { if (feet > 3) feet-- }, { if (feet < 7) feet++ })
-                        Stepper("Height (in)", "$inches in", { if (inches > 0) inches-- }, { if (inches < 11) inches++ })
+                        Text("Units"); ChoiceChips(listOf(UnitSettings.US, UnitSettings.METRIC), Units.use.takeIf { it.isUS || it.isMetric }, { if (it.isUS) "US (lb, oz, ft)" else "Metric (kg, ml, cm)" }) { u -> units = u.encode(); Units.use = u; vm.updateSettings { it.copy(units = u.encode()) } }
+                        if (Units.use.length == LengthUnit.CM) Stepper("Height", "$heightCm cm", { if (heightCm > 100) { heightCm--; fromCm() } }, { if (heightCm < 230) { heightCm++; fromCm() } })
+                        else {
+                            Stepper("Height (ft)", "$feet ft", { if (feet > 3) { feet--; toCm() } }, { if (feet < 7) { feet++; toCm() } })
+                            Stepper("Height (in)", "$inches in", { if (inches > 0) { inches--; toCm() } }, { if (inches < 11) { inches++; toCm() } })
+                        }
                         Text("Activity level")
-                        if (mode == AppMode.ATHLETE) Dim("Describe life outside training — your job and your daily moving around. Your sessions are counted separately, one at a time, so don't count them twice here.")
+                        if (mode == AppMode.ATHLETE) Dim("Describe life outside training: your job and your daily moving around. Your sessions are counted on their own.")
                         ActivityLevel.entries.forEach { a ->
                             SteadyCard(tint = if (a == activity) MaterialTheme.colorScheme.primary else null, onClick = { activity = a }) { Text(a.label); Dim(a.detail) }
                         }
                     }
                     Step.GOAL -> {
-                        NumberField("Current weight", currentWeight, { currentWeight = it }, suffix = "lb")
-                        NumberField("Goal weight", goalWeight, { goalWeight = it }, suffix = "lb")
-                        Text("Pace"); ChoiceChips(listOf(0.5, 1.0, 1.5, 2.0), pace, { "${fmt(it)} lb/wk" }) { pace = it }
-                        Dim("1–2 lb per week is the widely recommended sustainable range.")
+                        WeightField("Current weight", currentWeight, { currentWeight = it })
+                        WeightField("Goal weight", goalWeight, { goalWeight = it })
+                        Text("Pace"); ChoiceChips(listOf(0.5, 1.0, 1.5, 2.0), pace, { Units.pace(it) }) { pace = it }
+                        Dim("${Units.pace(1.0).substringBefore(" ")} to ${Units.pace(2.0)} is the widely recommended range.")
                         Text("Streak style"); ChoiceChips(StreakMode.entries, streakMode, { it.shortLabel }) { streakMode = it }
                         Dim("${streakMode.detail} Changeable anytime in Settings.")
                     }
                     Step.BUDGET -> {
                         val c = currentWeight ?: 0.0; val g = goalWeight ?: c
-                        val tdee = CalorieEngine.tdee(sex, c, heightIn, age, activity)
+                        val tdee = CalorieEngine.bmr(sex, c, heightIn, age) * activity.nonExerciseFactor
                         val budget = CalorieEngine.dailyBudget(tdee, pace, sex)
                         val weeks = if (pace > 0) (c - g) / pace else 0.0
                         SteadyCard {
-                            Row { Text("Maintenance", Modifier.weight(1f)); Text("${tdee.roundToIntSwift()} cal", fontWeight = FontWeight.Bold) }
+                            Row { Text("Maintenance on a rest day", Modifier.weight(1f)); Text("${tdee.roundToIntSwift()} cal", fontWeight = FontWeight.Bold) }
                             Row { Text("Daily budget", Modifier.weight(1f)); Text("$budget cal", fontWeight = FontWeight.Bold) }
                             Row { Text("Protein target", Modifier.weight(1f)); Text("${CalorieEngine.proteinTargetGrams(g)} g", fontWeight = FontWeight.Bold) }
-                            Row { Text("Time to goal", Modifier.weight(1f)); Text("~${weeks.roundToIntSwift()} weeks", fontWeight = FontWeight.Bold) }
+                            Row { Text("Time to goal", Modifier.weight(1f)); Text("about ${weeks.roundToIntSwift()} weeks", fontWeight = FontWeight.Bold) }
                         }
-                        Dim("Your budget adjusts automatically as your weight changes. You can override it later in Settings.")
+                        Dim("Each workout adds what it burns to that day. The budget also adjusts as your weight changes, and you can set your own later in Settings.")
                     }
                     Step.BASELINE -> {
-                        NumberField("Current weight", currentWeight, { currentWeight = it }, suffix = "lb")
+                        WeightField("Current weight", currentWeight, { currentWeight = it })
                         Dim("Only used to work out what maintenance looks like for you. There's no goal weight in this mode and nothing counts down.")
                         Text("Streak style"); ChoiceChips(StreakMode.entries, streakMode, { it.shortLabel }) { streakMode = it }
                     }
                     Step.TRAINING -> {
-                        NumberField("Current weight", currentWeight, { currentWeight = it }, suffix = "lb")
+                        WeightField("Current weight", currentWeight, { currentWeight = it })
                         LabeledSwitch("Eat at maintenance + training", eatAtMaintenance, { eatAtMaintenance = it },
-                            "Off runs a small body-composition deficit, capped at 1 lb/week.")
+                            "Off runs a small body-composition deficit, capped at ${Units.pace(1.0)}.")
                         if (!eatAtMaintenance) {
-                            NumberField("Goal weight", goalWeight, { goalWeight = it }, suffix = "lb")
-                            ChoiceChips(listOf(0.5, 1.0), pace, { "${fmt(it)} lb/wk" }) { pace = it }
+                            WeightField("Goal weight", goalWeight, { goalWeight = it })
+                            ChoiceChips(listOf(0.5, 1.0), pace, { Units.pace(it) }) { pace = it }
                         }
                         Text("Streak style"); ChoiceChips(StreakMode.entries, streakMode, { it.shortLabel }) { streakMode = it }
                     }
@@ -182,7 +190,7 @@ fun OnboardingScreen(vm: AppViewModel) {
                         Text("If you train from a plan in TrainingPeaks, Steady can read it. Today's session lands on your dashboard, and the fueling is built from its type, length, and intensity.")
                         OutlinedTextField(feedURL, { feedURL = it }, Modifier.fillMaxWidth(), label = { Text("Calendar sync link (optional)") }, singleLine = true)
                         if (feedURL.isNotBlank() && TrainingPeaksSync.normalize(feedURL) == null) Text("That doesn't look like a calendar URL.", color = MaterialTheme.colorScheme.error)
-                        Dim("In TrainingPeaks: Account Settings → Calendar Sync. It's a private link — treat it like a password. Steady reads it, stores it encrypted on this phone, and never writes back.")
+                        Dim("In TrainingPeaks: Account Settings → Calendar Sync. It's a private link, so treat it like a password. Steady reads it, stores it encrypted on this phone, and never writes back.")
                     }
                     Step.SWEAT -> {
                         Text("How salty is your sweat?")
@@ -191,8 +199,8 @@ fun OnboardingScreen(vm: AppViewModel) {
                             "Scales fluid and sodium to the day's heat and humidity. Location is asked for only when you tap to fetch conditions; you can always type them in instead.")
                     }
                     Step.HYDRATION -> {
-                        Stepper("Daily water goal", "$waterGoal oz", { if (waterGoal > 32) waterGoal -= 8 }, { if (waterGoal < 256) waterGoal += 8 })
-                        Stepper("Bottle / tap size", "$waterStep oz", { if (waterStep > 1) waterStep -= 1 }, { if (waterStep < 64) waterStep += 1 })
+                        Stepper("Daily water goal", Units.waterGoal(waterGoal), { waterGoal = steppedWaterGoal(waterGoal, false).coerceAtLeast(32) }, { waterGoal = steppedWaterGoal(waterGoal, true).coerceAtMost(256) })
+                        Stepper("One tap of water adds", Units.water(waterStep), { waterStep = steppedWaterStep(waterStep, false) }, { waterStep = steppedWaterStep(waterStep, true) })
                         Stepper("Sleep goal", "${fmt(sleepGoal)} h", { if (sleepGoal > 5) sleepGoal -= 0.5 }, { if (sleepGoal < 11) sleepGoal += 0.5 })
                         Dim("Most adults do best with 7–9 hours of sleep.")
                     }
@@ -225,11 +233,9 @@ fun OnboardingScreen(vm: AppViewModel) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (stepIndex > 0) OutlinedButton(onClick = { stepIndex-- }, Modifier.weight(1f)) { Text("Back") }
-                Button(onClick = { if (step == Step.PRIVACY) finish() else stepIndex++ }, Modifier.weight(1f), enabled = canContinue && !creating) {
-                    Text(if (step == Step.PRIVACY) "Start Tracking" else "Continue")
-                }
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                if (stepIndex > 0) TextButton(onClick = { stepIndex-- }) { Text("Back") }
+                PrimaryButton(if (step == Step.PRIVACY) "Start tracking" else "Continue", Modifier.weight(1f), enabled = canContinue && !creating) { if (step == Step.PRIVACY) finish() else stepIndex++ }
             }
         }
     }

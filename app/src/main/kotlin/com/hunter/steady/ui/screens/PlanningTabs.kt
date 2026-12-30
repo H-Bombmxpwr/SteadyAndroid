@@ -82,7 +82,7 @@ private fun ChooseFood(vm: AppViewModel, g: SteadyGraph, date: LocalDate, meal: 
     val store = FoodPlanningStore(g, vm.tc)
     val exclusions = FoodPreferences.of(g.plan!!)
     var servings by remember { mutableDoubleStateOf(1.0) }
-    Scaffold(topBar = { BackTopBar("${meal.label}, ${date.format(DateTimeFormatter.ofPattern("EEE MMM d"))}", close) }) { pad ->
+    SkyScaffold(topBar = { BackTopBar("${meal.label}, ${date.format(DateTimeFormatter.ofPattern("EEE MMM d"))}", close) }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Stepper("Your portion", "${fmt(servings, 2)} serving${if (servings == 1.0) "" else "s"}", { servings = maxOf(0.25, servings - 0.25) }, { servings = minOf(6.0, servings + 0.25) }) }
             val ready = store.batches().filter { store.freePortions(it) >= servings - 0.001 }

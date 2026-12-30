@@ -8,7 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.health.connect.client.PermissionController
-import com.hunter.steady.domain.HealthImport
 import com.hunter.steady.platform.HealthConnect
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.components.Dim
@@ -31,16 +30,13 @@ fun HealthConnectSettings(vm: AppViewModel) {
             }
             HealthConnect.Status.Available -> {
                 Text(if (granted.isEmpty()) "Not connected." else "Connected: ${granted.size} of ${hc.all.size} permissions.")
-                Dim("Reads weight, steps, sleep and workouts; writes Steady's own weight, water, calories/protein and workouts. Never cycle, photos or labs.")
+                Dim("Reads weight, steps, sleep and workouts, with their calories, distance and heart rate. Writes the weight, water, nutrition and workouts you log here. Never cycle, photos or blood work.")
                 Button(onClick = { request.launch(hc.all) }) { Text(if (granted.isEmpty()) "Connect" else "Review permissions") }
                 if (granted.isNotEmpty()) OutlinedButton(onClick = { scope.launch {
                     status = runCatching {
-                        val snap = hc.read(30, vm.tc)
-                        val res = vm.repo.mutate { g -> val p = g.plan!!
-                            HealthImport.mergeWeights(p, snap.weights, ctx.packageName, vm.tc) to HealthImport.mergeWorkouts(p, snap.sessions, ctx.packageName, vm.tc) }
                         vm.updateSettings { it.copy(healthConnectEnabled = true) }
-                        "Imported ${res?.first ?: 0} weigh-ins and ${res?.second ?: 0} workouts from the last 30 days" + (snap.stepsToday?.let { " · $it steps today" } ?: "") +
-                            if (snap.missing.isNotEmpty()) " · some data types weren't allowed" else ""
+                        val r = vm.importHealth(30); vm.loadSleep()
+                        "Imported ${r.weights} weigh-ins and ${r.workouts} workouts from the last 30 days" + (r.steps?.let { " · $it steps today" } ?: "") + if (r.missing.isNotEmpty()) " · some data types weren't allowed" else ""
                     }.getOrElse { "Health Connect error: ${it.message}" }
                 } }) { Text("Import last 30 days") }
                 if (granted.isNotEmpty()) OutlinedButton(onClick = { scope.launch {
@@ -48,7 +44,7 @@ fun HealthConnectSettings(vm: AppViewModel) {
                         g.plan!!.days.filter { it.date >= vm.today.minusDays(30) }.forEach { hc.writeDay(it, vm.tc.zone, v) }; "Wrote the last 30 days to Health Connect." }.getOrElse { "Health Connect error: ${it.message}" }
                 } }) { Text("Write last 30 days") }
                 status?.let { Dim(it) }
-                Dim("Android shows ~30 days of history before extra history permission. Background sync isn't used; importing runs when you tap.")
+                Dim("Once connected, new workouts, weigh-ins and sleep come in each time you open Steady. Android lets apps see about the last 30 days.")
             }
         }
     }

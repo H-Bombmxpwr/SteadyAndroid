@@ -50,30 +50,33 @@ object GraphMapper {
                     it.waterGoalOunces, it.waterStepOunces, it.proteinTargetGrams, it.calorieBudgetOverride, it.strictStreak,
                     it.streakModeRaw, it.adaptiveBudget, it.fuelTrainingDays, it.trainingPeaksFeedURL, ms(it.trainingPeaksLastSync),
                     it.weatherAwareFueling, it.eatAtMaintenance, enc(it.preferredStores), enc(it.dislikedFoods), it.foodPlanningData,
-                    it.proteinPerPoundTarget, it.preSessionLeadMinutes, enc(it.disabledGoalsRaw), it.sleepGoalHours)
+                    it.proteinPerPoundTarget, it.preSessionLeadMinutes, enc(it.disabledGoalsRaw), it.sleepGoalHours,
+                    it.waterStepExtra, it.extraFeedsData, enc(it.ignoredHealthIDs), it.macroGoalsData,
+                    it.modeSettingsData, it.raceGoalData, it.targetsMethod)
             }),
             days = days.map { d ->
                 DayLogEntity(d.id, pid, d.date.toString(), d.weight, d.waterOunces, d.caloriesEaten, d.proteinGrams, d.standardDrinks,
-                    enc(d.takenSupplements), d.notes, d.wakeHour, d.wakeMinute, enc(d.skippedMealsRaw), d.bigMealRaw, enc(d.skippedWorkoutsRaw))
+                    enc(d.takenSupplements), d.notes, d.wakeHour, d.wakeMinute, enc(d.skippedMealsRaw), d.bigMealRaw, enc(d.skippedWorkoutsRaw),
+                    d.waterExtra, enc(d.movedTimesRaw), d.targetsData)
             },
             workouts = workouts.map { (d, w) ->
                 WorkoutLogEntity(w.id, d.id, w.name, w.minutes, w.outdoor, w.category.raw, w.intensity.raw, w.startHour, w.startMinute,
-                    ms(w.createdAt), w.healthKitID, w.scheduledKey)
+                    ms(w.createdAt), w.healthKitID, w.scheduledKey, w.recordedCalories, w.recordedMiles, w.recordedHeartRate, w.effort, w.effortNote)
             },
             foods = days.flatMap { d -> d.foods.map { f ->
                 val x = f.facts
                 FoodLogEntity(f.id, d.id, f.name, f.calories, f.proteinGrams, f.grams, f.source, f.density, f.meal?.raw ?: "", f.favorite,
                     ms(f.createdAt), ms(f.eatenAt), f.planningOpID, f.partialNutrition, x.carbsGrams, x.fatGrams, x.saturatedFatGrams,
                     x.transFatGrams, x.cholesterolMg, x.sodiumMg, x.fiberGrams, x.sugarGrams, x.addedSugarGrams, x.potassiumMg, x.calciumMg, x.ironMg,
-                    f.portionUnit, f.portionUnitGrams)
+                    f.portionUnit, f.portionUnitGrams, f.workoutKey)
             } },
             photos = days.flatMap { d -> d.photos.map { PhotoEntity(it.id, d.id, it.filename, ms(it.createdAt)) } },
-            presets = p?.presets.orEmpty().map { PresetEntity(it.id, pid, it.name, it.defaultMinutes, it.outdoor, it.category.raw, it.notes, ms(it.createdAt)) },
+            presets = p?.presets.orEmpty().map { PresetEntity(it.id, pid, it.name, it.defaultMinutes, it.outdoor, it.category.raw, it.notes, ms(it.createdAt), it.importFingerprint) },
             presetExercises = p?.presets.orEmpty().flatMap { pr -> pr.exercises.map {
                 PresetExerciseEntity(it.id, pr.id, it.name, it.orderIndex, it.sets, it.reps, it.weightLbs, it.incrementLbs,
-                    it.repRangeLow, it.repRangeHigh, it.dropToBottomOnIncrease)
+                    it.repRangeLow, it.repRangeHigh, it.dropToBottomOnIncrease, it.superset, it.restSeconds)
             } },
-            sets = workouts.flatMap { (_, w) -> w.sets.map { SetLogEntity(it.id, w.id, it.exerciseName, it.setIndex, it.reps, it.weightLbs, ms(it.createdAt), it.type.raw.takeIf { r -> r != SetType.NORMAL.raw }) } },
+            sets = workouts.flatMap { (_, w) -> w.sets.map { SetLogEntity(it.id, w.id, it.exerciseName, it.setIndex, it.reps, it.weightLbs, ms(it.createdAt), it.type.raw.takeIf { r -> r != SetType.NORMAL.raw }, it.superset) } },
             schedule = p?.schedule.orEmpty().map {
                 ScheduleEntryEntity(it.id, pid, it.weekday, it.name, it.minutes, it.hour, it.minute, it.calendarEventID, it.category.raw, it.intensity.raw)
             },
@@ -96,7 +99,8 @@ object GraphMapper {
             } },
             planned = p?.plannedWorkouts.orEmpty().map {
                 PlannedWorkoutEntity(it.id, pid, it.date.toString(), it.name, it.minutes, it.hour, it.minute, it.category.raw, it.intensity.raw,
-                    it.details, it.source, it.externalID, it.tss, it.distanceMiles, ms(it.completedAt), ms(it.createdAt))
+                    it.details, it.source, it.externalID, it.tss, it.distanceMiles, ms(it.completedAt), ms(it.createdAt), it.workoutBuilt,
+                    it.lengthUnknown, it.editsData)
             },
             sweat = p?.sweatTests.orEmpty().map {
                 SweatTestEntity(it.id, pid, ms(it.date), it.preWeightLbs, it.postWeightLbs, it.fluidOunces, it.minutes, it.category.raw,
@@ -150,18 +154,22 @@ object GraphMapper {
                 pe.waterStepOunces, pe.proteinTargetGrams, pe.calorieBudgetOverride, pe.strictStreak, pe.streakModeRaw, pe.adaptiveBudget,
                 pe.fuelTrainingDays, pe.trainingPeaksFeedURL, inst(pe.trainingPeaksLastSync), pe.weatherAwareFueling, pe.eatAtMaintenance,
                 dec(pe.preferredStores), dec(pe.dislikedFoods), pe.foodPlanningData, pe.proteinPerPoundTarget, pe.preSessionLeadMinutes,
-                dec(pe.disabledGoalsRaw), pe.sleepGoalHours)
+                dec(pe.disabledGoalsRaw), pe.sleepGoalHours, waterStepExtra = pe.waterStepExtra, extraFeedsData = pe.extraFeedsData,
+                ignoredHealthIDs = dec(pe.ignoredHealthIDs), macroGoalsData = pe.macroGoalsData,
+                modeSettingsData = pe.modeSettingsData, raceGoalData = pe.raceGoalData, targetsMethod = pe.targetsMethod)
             val setsBy = r.sets.groupBy { it.workoutId }
             val workoutsBy = r.workouts.groupBy { it.dayId }
             val foodsBy = r.foods.groupBy { it.dayId }
             val photosBy = r.photos.groupBy { it.dayId }
             r.days.filter { it.planId == p.id }.forEach { d ->
                 val log = DayLog(d.id, day(d.date), d.weight, d.waterOunces, d.caloriesEaten, d.proteinGrams, d.standardDrinks,
-                    dec(d.takenSupplements), d.notes, d.wakeHour, d.wakeMinute, dec(d.skippedMealsRaw), d.bigMealRaw, dec(d.skippedWorkoutsRaw))
+                    dec(d.takenSupplements), d.notes, d.wakeHour, d.wakeMinute, dec(d.skippedMealsRaw), d.bigMealRaw, dec(d.skippedWorkoutsRaw),
+                    waterExtra = d.waterExtra, movedTimesRaw = dec(d.movedTimesRaw), targetsData = d.targetsData)
                 workoutsBy[d.id].orEmpty().forEach { w ->
                     val wl = WorkoutLog(w.id, w.name, w.minutes, w.outdoor, WorkoutCategory.from(w.categoryRaw), WorkoutIntensity.from(w.intensityRaw),
-                        w.startHour, w.startMinute, inst(w.createdAt), w.healthKitID, w.scheduledKey)
-                    setsBy[w.id].orEmpty().forEach { s -> wl.sets.add(SetLog(s.id, s.exerciseName, s.setIndex, s.reps, s.weightLbs, inst(s.createdAt), SetType.from(s.setType))) }
+                        w.startHour, w.startMinute, inst(w.createdAt), w.healthKitID, w.scheduledKey, recordedCalories = w.recordedCalories,
+                        recordedMiles = w.recordedMiles, recordedHeartRate = w.recordedHeartRate, effort = w.effort, effortNote = w.effortNote)
+                    setsBy[w.id].orEmpty().forEach { s -> wl.sets.add(SetLog(s.id, s.exerciseName, s.setIndex, s.reps, s.weightLbs, inst(s.createdAt), SetType.from(s.setType), s.superset)) }
                     log.workouts.add(wl)
                 }
                 foodsBy[d.id].orEmpty().forEach { f ->
@@ -169,16 +177,16 @@ object GraphMapper {
                         inst(f.createdAt), inst(f.eatenAt), f.planningOpID, f.partialNutrition,
                         NutritionFacts(f.carbsGrams, f.fatGrams, f.saturatedFatGrams, f.transFatGrams, f.cholesterolMg, f.sodiumMg,
                             f.fiberGrams, f.sugarGrams, f.addedSugarGrams, f.potassiumMg, f.calciumMg, f.ironMg),
-                        f.portionUnit, f.portionUnitGrams))
+                        f.portionUnit, f.portionUnitGrams, f.workoutKey))
                 }
                 photosBy[d.id].orEmpty().forEach { log.photos.add(PhotoEntry(it.id, it.filename, inst(it.createdAt))) }
                 p.days.add(log)
             }
             val exBy = r.presetExercises.groupBy { it.presetId }
             r.presets.forEach { pr ->
-                val preset = WorkoutPreset(pr.id, pr.name, pr.defaultMinutes, pr.outdoor, WorkoutCategory.from(pr.categoryRaw), pr.notes, inst(pr.createdAt))
+                val preset = WorkoutPreset(pr.id, pr.name, pr.defaultMinutes, pr.outdoor, WorkoutCategory.from(pr.categoryRaw), pr.notes, inst(pr.createdAt), importFingerprint = pr.importFingerprint)
                 exBy[pr.id].orEmpty().forEach { e ->
-                    preset.exercises.add(PresetExercise(e.id, e.name, e.orderIndex, e.sets, e.reps, e.weightLbs, e.incrementLbs, e.repRangeLow, e.repRangeHigh, e.dropToBottomOnIncrease))
+                    preset.exercises.add(PresetExercise(e.id, e.name, e.orderIndex, e.sets, e.reps, e.weightLbs, e.incrementLbs, e.repRangeLow, e.repRangeHigh, e.dropToBottomOnIncrease, e.superset, e.restSeconds))
                 }
                 p.presets.add(preset)
             }
@@ -189,7 +197,7 @@ object GraphMapper {
             r.labs.forEach { p.labs.add(LabResult(it.id, day(it.date), it.ldl, it.hdl, it.triglycerides, it.fastingGlucose, it.a1c, it.ferritin, it.hemoglobin, it.transferrinSaturation)) }
             r.planned.forEach { p.plannedWorkouts.add(PlannedWorkout(it.id, day(it.date), it.name, it.minutes, it.hour, it.minute,
                 WorkoutCategory.from(it.categoryRaw, WorkoutCategory.CARDIO), WorkoutIntensity.from(it.intensityRaw), it.details, it.source,
-                it.externalID, it.tss, it.distanceMiles, inst(it.completedAt), inst(it.createdAt))) }
+                it.externalID, it.tss, it.distanceMiles, inst(it.completedAt), inst(it.createdAt), it.workoutBuilt, it.lengthUnknown, it.editsData)) }
             r.sweat.forEach { p.sweatTests.add(SweatTest(it.id, inst(it.date), it.preWeightLbs, it.postWeightLbs, it.fluidOunces, it.minutes,
                 WorkoutCategory.from(it.categoryRaw, WorkoutCategory.CARDIO), WorkoutIntensity.from(it.intensityRaw), it.tempF, it.humidityPercent, it.notes, inst(it.createdAt))) }
             r.cycles.forEach { p.cycles.add(CycleEntry(it.id, day(it.startDate), it.endDate?.let(::day), CycleFlow.from(it.flowRaw), dec(it.symptoms), it.notes, inst(it.createdAt))) }

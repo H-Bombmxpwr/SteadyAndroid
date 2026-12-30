@@ -1,5 +1,6 @@
 package com.hunter.steady.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.ForeignKey.Companion.CASCADE
@@ -28,6 +29,12 @@ data class PlanEntity(
     val trainingPeaksLastSync: Long?, val weatherAwareFueling: Boolean, val eatAtMaintenance: Boolean,
     val preferredStores: String, val dislikedFoods: String, val foodPlanningData: String?,
     val proteinPerPoundTarget: Boolean, val preSessionLeadMinutes: Int, val disabledGoalsRaw: String, val sleepGoalHours: Double,
+    // v4
+    @ColumnInfo(defaultValue = "0") val waterStepExtra: Double = 0.0, val extraFeedsData: String? = null,
+    @ColumnInfo(defaultValue = "[]") val ignoredHealthIDs: String = "[]", val macroGoalsData: String? = null,
+    val modeSettingsData: String? = null, val raceGoalData: String? = null,
+    /** 1 for anything from before it was kept: those days were scored on the old budget ([com.hunter.steady.domain.TargetHistory]). */
+    @ColumnInfo(defaultValue = "1") val targetsMethod: Int = 1,
 )
 
 @Entity(tableName = "day_log",
@@ -39,6 +46,9 @@ data class DayLogEntity(
     val caloriesEaten: Int, val proteinGrams: Int, val standardDrinks: Double, val takenSupplements: String,
     val notes: String?, val wakeHour: Int?, val wakeMinute: Int?, val skippedMealsRaw: String, val bigMealRaw: String?,
     val skippedWorkoutsRaw: String,
+    // v4
+    @ColumnInfo(defaultValue = "0") val waterExtra: Double = 0.0, @ColumnInfo(defaultValue = "[]") val movedTimesRaw: String = "[]",
+    val targetsData: String? = null,
 )
 
 @Entity(tableName = "workout_log",
@@ -50,6 +60,9 @@ data class WorkoutLogEntity(
     val categoryRaw: String, val intensityRaw: String, val startHour: Int?, val startMinute: Int?, val createdAt: Long,
     /** Health-provider record id (Health Connect on Android). Unique: a re-import is a no-op. */
     val healthKitID: String?, val scheduledKey: String?,
+    // v4: what a device measured, and how it felt.
+    val recordedCalories: Int? = null, val recordedMiles: Double? = null, val recordedHeartRate: Int? = null,
+    val effort: Int? = null, val effortNote: String? = null,
 )
 
 @Entity(tableName = "food_log",
@@ -68,6 +81,9 @@ data class FoodLogEntity(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val portionUnit: String? = null,
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val portionUnitGrams: Double? = null,
+    /** v4: the session this was taken during, for workout fuel. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val workoutKey: String? = null,
 )
 
 @Entity(tableName = "photo_entry",
@@ -83,6 +99,8 @@ data class PhotoEntity(@PrimaryKey val id: String, val dayId: String, val filena
 data class PresetEntity(
     @PrimaryKey val id: String, val planId: String, val name: String, val defaultMinutes: Int, val outdoor: Boolean,
     val categoryRaw: String, val notes: String?, val createdAt: Long,
+    /** v4: set while this is an unedited copy of an imported session. */
+    val importFingerprint: String? = null,
 )
 
 @Entity(tableName = "preset_exercise",
@@ -92,6 +110,8 @@ data class PresetEntity(
 data class PresetExerciseEntity(
     @PrimaryKey val id: String, val presetId: String, val name: String, val orderIndex: Int, val sets: Int, val reps: Int,
     val weightLbs: Double?, val incrementLbs: Double?, val repRangeLow: Int?, val repRangeHigh: Int?, val dropToBottomOnIncrease: Boolean,
+    // v4
+    val superset: String? = null, val restSeconds: Int? = null,
 )
 
 @Entity(tableName = "set_log",
@@ -103,6 +123,8 @@ data class SetLogEntity(
     val weightLbs: Double?, val createdAt: Long,
     /** v3: warm-up / drop / failure. Null on older rows and backups = a normal working set. */
     val setType: String? = null,
+    /** v4: shared by exercises done back to back. */
+    val superset: String? = null,
 )
 
 @Entity(tableName = "workout_schedule_entry",
@@ -169,6 +191,8 @@ data class PlannedWorkoutEntity(
     @PrimaryKey val id: String, val planId: String, val date: String, val name: String, val minutes: Int, val hour: Int,
     val minute: Int, val categoryRaw: String, val intensityRaw: String, val details: String?, val source: String,
     val externalID: String?, val tss: Double?, val distanceMiles: Double?, val completedAt: Long?, val createdAt: Long,
+    /** v4 */ @ColumnInfo(defaultValue = "0") val workoutBuilt: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val lengthUnknown: Boolean = false, val editsData: String? = null,
 )
 
 @Entity(tableName = "sweat_test",
