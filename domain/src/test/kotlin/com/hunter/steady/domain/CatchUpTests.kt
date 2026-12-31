@@ -113,6 +113,16 @@ class CatchUpTests {
         d.foods[0].assignMeal(Meal.LUNCH); assertTrue(d.workoutFuel.isEmpty())
     }
 
+    @Test fun fuelTakesTheNumbersOffItsOwnLabel() {
+        val gel = QuickFuel.GEL.log(emptyList(), T.now); val mine = gel.labeled(" Maurten 160 ", 40.0, 85.0, null)
+        assertEquals(gel.id, mine.id); assertEquals("Maurten 160", mine.name); assertEquals(160, mine.calories); assertEquals(40.0, mine.facts.carbsGrams); assertEquals(85.0, mine.facts.sodiumMg); assertNull(mine.grams)
+        assertEquals(gel.grams, gel.labeled("Gel", 25.0, 200.0, 100).grams)
+        assertTrue(gel.caloriesAreCarbs); assertFalse(gel.labeled("Bar", 25.0, 100.0, 210).caloriesAreCarbs)
+        val salt = gel.labeled("Salt tablet", 0.0, 250.0, null); assertEquals(0, salt.calories); assertEquals(0.0, salt.facts.sugarGrams)
+        // Named like a button, it's what that button adds next.
+        val d = T.plan().ensureDay(T.today); d.foods.add(gel.labeled("Gel", 40.0, 85.0, null)); assertEquals(40.0, QuickFuel.GEL.log(d.foods, T.now).facts.carbsGrams)
+    }
+
     // Lifting
 
     @Test fun oneRepMax() { assertEquals(200.0, OneRepMax.estimate(200.0, 1)); assertEquals(233.33, OneRepMax.estimate(200.0, 5)!!, 0.01); assertNull(OneRepMax.estimate(200.0, 13)); assertNull(OneRepMax.estimate(null, 5)) }

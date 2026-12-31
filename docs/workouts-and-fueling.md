@@ -82,6 +82,8 @@ Fluid advice is capped at what a person can actually absorb — about 34 oz an h
 
 Fuel guidance appears alongside sessions on the dashboard and Day Plan, using the same local engines as the iPhone app. Schedule a session or import a dated plan to see its effect on that day's targets.
 
+In athlete mode, **Add fuel** on a session logs what you took during it. One tap adds a gel, chews or a drink mix. Brands differ, so choose **Custom** to type in the carbs and sodium from the label. It stays in the list to add again. Tap anything under **Taken** to correct it; if you correct a gel, the **Gel** button uses your numbers from then on.
+
 The separate iPhone **Week's Fuel** and **Fuel Calculator** screens are not implemented in the Android UI yet.
 
 ## Training-day nutrition

@@ -56,6 +56,16 @@ enum class QuickFuel(val label: String, private val calories: Int, private val c
     }
 }
 
+/** This fuel with the numbers off its own label. No [calories] means they come from the carbs. */
+fun FoodLog.labeled(name: String, carbs: Double, sodium: Double, calories: Int?): FoodLog = copyLog(id).also {
+    it.name = name.trim(); it.calories = calories ?: (carbs * 4).roundToIntSwift()
+    it.facts = facts.copy(carbsGrams = carbs, sodiumMg = sodium, sugarGrams = minOf(facts.sugarGrams, carbs), addedSugarGrams = minOf(facts.addedSugarGrams, carbs))
+    // The old serving's weight says nothing about this one.
+    if (carbs != facts.carbsGrams) { it.grams = null; it.portionUnit = null; it.portionUnitGrams = null }
+}
+/** Its calories are just its carbs, near enough, so they should follow when the carbs change. */
+val FoodLog.caloriesAreCarbs get() = kotlin.math.abs(calories - facts.carbsGrams * 4) <= 10
+
 /** Fuel used before, newest first and one of each, so the sheet can offer it again. */
 fun Plan.recentFuel(limit: Int = 12): List<FoodLog> = days.sortedByDescending { it.date }.asSequence()
     .flatMap { it.workoutFuel.reversed().asSequence() }.distinctBy { it.name.lowercase() }.take(limit).toList()
