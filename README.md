@@ -28,7 +28,7 @@ Friends, system-calendar export, complete AI planning/coaching and the Month in 
 
 ## Documentation
 
-Start at [the Android guide](docs/index.md): [modes](docs/modes.md), [getting started](docs/getting-started.md), [food logging](docs/food-logging.md), [meal planning](docs/meal-planning.md), [AI setup](docs/ai-features.md), [workouts](docs/workouts-and-fueling.md), [integrations](docs/integrations.md), [privacy](docs/your-data.md) and [support](docs/support.md).
+Start at [the Android guide](docs/index.md): [modes](docs/modes.md), [getting started](docs/getting-started.md), [food logging](docs/food-logging.md), [meal planning](docs/meal-planning.md), [AI setup](docs/ai-features.md), [workouts](docs/workouts-and-fueling.md), [integrations](docs/integrations.md) and [privacy](docs/your-data.md).
 
 The Sphinx site reuses the layout and guides from `75/docs`, adapted for Android. Its workflow builds an HTML artifact and can publish to GitHub Pages after the [one-time Pages setup](docs/ci-builds.md#documentation-site).
 

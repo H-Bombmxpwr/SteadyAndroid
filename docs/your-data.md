@@ -31,7 +31,7 @@ Sharing a photo, video or backup is a deliberate export. The destination you cho
 | Health Connect write | Permitted weight, water, energy/protein and workout records | Android Health Connect on your device |
 | Export / share | The file you selected, with the optional contents you enabled | The app or storage destination you choose |
 
-Opening an external recipe source, exercise link or support page also contacts that site's provider. Network providers receive ordinary connection information such as your IP address. There is no Friends sharing in this build.
+Opening an external recipe source or exercise link also contacts that site's provider. Network providers receive ordinary connection information such as your IP address. There is no Friends sharing in this build.
 
 Cycle logs and progress photos are not included in AI or Health Connect requests. They can be included in an explicit backup export after unlocking; both export switches start off.
 
@@ -54,4 +54,4 @@ Read the preview's missing-data report before confirming. Older iPhone exports o
 **Erase everything on this phone** removes the journal, photos, recipes, plans, reminders, settings, AI key and PIN. Uninstalling or clearing Android app storage also removes local data. Exported files and records already written to Health Connect are separate copies; manage those at their destinations.
 
 {.next}
-Next: [Support & FAQ →](support.md)
+Next: [Privacy policy →](privacy-policy.md)

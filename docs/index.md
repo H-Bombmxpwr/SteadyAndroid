@@ -36,7 +36,7 @@ Most tracking apps ask you to weigh every gram and trust a textbook formula for 
 | Connect Health Connect, widgets and reminders | [Integrations](integrations.md) |
 | See everything Steady does | [Features](features.md) |
 | Know exactly what leaves your phone | [Your data & privacy](your-data.md) |
-| Fix something that isn't working | [Support & FAQ](support.md) |
+| Get help | [support@steady.hxr.life](mailto:support@steady.hxr.life) |
 
 ## Everything it does
 
@@ -60,7 +60,6 @@ Tracking & stats <tracking-and-stats>
 Friends <friends>
 Integrations <integrations>
 Your data & privacy <your-data>
-Support & FAQ <support>
 Privacy policy <privacy-policy>
 Builds & downloads <ci-builds>
 ```
