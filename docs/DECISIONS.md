@@ -37,7 +37,8 @@ source's single fast hash. No recovery; device-credential unlock can reset it.
 
 D-11 **AI key:** never bundled (owner confirmed 2026-11-29: no developer key in the APK; each user follows the in-app setup — onboarding step, dashboard card until set or dismissed, Add Food, Settings). User's own Gemini key encrypted with an Android Keystore AES-GCM key; optional
 owner proxy URL (`-Psteady.aiProxyUrl=…`, BuildConfig) for server-mediated AI. "Looked up" badge only when the
-response actually carries grounding chunks. Recipe-link, describe, photo, estimate, review and suggestion prompts are verbatim from the source.
+response actually carries grounding chunks. Recipe-link, describe, photo, estimate, review and suggestion prompts are verbatim from the source,
+except that the recipe-link one also asks for each amount the way the recipe gives it, so cups can stay cups.
 
 
 D-12 **Photos** are stored in `noBackupFilesDir/photos` (app-sandboxed, never MediaStore). They are gated, not

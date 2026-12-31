@@ -30,6 +30,7 @@ import com.hunter.steady.ui.theme.*
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 
 // Conversations: with one friend, or a group.
 
@@ -68,7 +69,9 @@ fun Composer(text: String, onText: (String) -> Unit, hint: String, photo: (() ->
 
 @Composable
 fun ConversationScreen(ui: FriendsUi, chat: Chat) { with(ui) {
-    val look = LocalSteady.current; val lines = remember(s, chat) { s.messages(chat) }; val waiting = s.outbox.filter { it.category != "update" && it.to == chat.person && it.group == chat.group }; val name = chatName(chat); val list = rememberLazyListState()
+    val look = LocalSteady.current; val lines = remember(s, chat) { s.messages(chat) }; val waiting = s.outbox.filter { it.category != "update" && it.to == chat.person && it.group == chat.group }; val name = chatName(chat)
+    // Not saved: coming back to a conversation starts at the newest message, not wherever it was left.
+    val list = remember(chat) { LazyListState() }; val scope = rememberCoroutineScope()
     var text by rememberSaveable { mutableStateOf("") }; var photo by remember { mutableStateOf<Picked?>(null) }; var held by remember { mutableStateOf<Item?>(null) }; var editing by remember { mutableStateOf<Item?>(null) }; var later by remember { mutableStateOf(false) }; var reporting by remember { mutableStateOf<Item?>(null) }
     val pick = rememberPhotoPicker(onError = { vm.messages.post(it) }) { photo = it }; val typing by social.engine.typing.collectAsState(); val there = chat.group?.let { s.group(it) != null } ?: s.friends.any { it.id == chat.person }
     val reactions = remember(s) { s.records("r-", ReactionRecord.serializer()).groupBy({ it.second.on }, { it.first to it.second.emoji }) }
@@ -79,7 +82,8 @@ fun ConversationScreen(ui: FriendsUi, chat: Chat) { with(ui) {
     val nowTyping = typing.filter { (k, at) -> k.endsWith("|${chat.key}") && at > clock.minusSeconds(5) && lines.lastOrNull()?.let { it.owner == k.substringBefore('|') && it.time > at } != true }.keys.map { s.name(it.substringBefore('|')) }
     val rows = remember(lines, waiting) { lines.filter { !it.scheduled }.reversed() }; val scheduled = lines.filter { it.scheduled }
     LaunchedEffect(rows.firstOrNull()?.id, waiting.size) { if (list.firstVisibleItemIndex < 4) list.animateScrollToItem(0) }
-    fun send(at: Instant? = null) { social.engine.send(chat, text.trim(), social.engine.myName, topic = if (lines.lastOrNull { it.body?.isNote == false }?.let { it.owner != me } == true) "reply" else null, photo = photo?.jpeg, size = photo?.size, at = at); text = ""; photo = null }
+    LaunchedEffect(nowTyping.isNotEmpty()) { if (nowTyping.isNotEmpty() && list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
+    fun send(at: Instant? = null) { social.engine.send(chat, text.trim(), social.engine.myName, topic = if (lines.lastOrNull { it.body?.isNote == false }?.let { it.owner != me } == true) "reply" else null, photo = photo?.jpeg, size = photo?.size, at = at); text = ""; photo = null; scope.launch { list.scrollToItem(0) } }
     SkyScaffold(topBar = { BackTopBar(name, back) { IconButton({ go(if (chat.group != null) "group/${chat.group}" else "friend/${chat.person}") }) { Icon(Icons.Default.Info, "About $name") } } },
         bottomBar = { if (there) Column(Modifier.background(look.background)) {
             photo?.let { Box(Modifier.padding(8.dp)) { Image(it.preview.asImageBitmap(), "Photo to send", Modifier.height(120.dp).clip(RoundedCornerShape(12.dp))); IconButton({ photo = null }, Modifier.align(Alignment.TopEnd)) { Icon(Icons.Default.Cancel, "Remove photo", tint = Color.White) } } }

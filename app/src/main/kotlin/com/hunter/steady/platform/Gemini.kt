@@ -236,6 +236,7 @@ If there is no food in the photo, use {"items": []}."""
             else "Read the page. If it's a video post, use its caption, description, and top comments to pin down exact quantities."
         return """The user pasted a link to a recipe. $video Get the ingredient list and quantities as precisely as you can, then break the FULL recipe (as written, not one serving) into its ingredients and estimate the nutrition of each. $GUIDANCE
 List EVERY ingredient as its own item — never merge two ingredients into one line; oils, butter, and sauces each get their own item. Base each item on the amount used in the WHOLE recipe.
+Start each item's "assumed" with the amount exactly as the recipe gives it (cups stay cups, "2 cloves" stays "2 cloves"), then its weight in grams.
 Also report how many servings the whole recipe makes.
 Link: $url
 Respond with only JSON:

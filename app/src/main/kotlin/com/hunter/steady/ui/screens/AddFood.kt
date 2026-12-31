@@ -474,6 +474,8 @@ private fun RecipePath(vm: AppViewModel, g: SteadyGraph, onItems: (Estimate) -> 
         SteadyCard {
             Text(r.name, fontWeight = FontWeight.Bold)
             Dim("Makes ${fmt(r.servings)} servings · ${r.items.sumOf { it.calories }} cal total")
+            val ingredients = remember(r) { r.items.map { Kitchen.ingredient(it.name, it.assumed, it.grams) } }
+            IngredientRows(ingredients)
             Stepper("Servings you ate", fmt(servings, 2), { if (servings > 0.25) servings -= 0.25 }, { servings += 0.25 })
             val f = servings / r.servings
             Text("${(r.items.sumOf { it.calories } * f).roundToIntSwift()} cal for your portion")
@@ -481,9 +483,10 @@ private fun RecipePath(vm: AppViewModel, g: SteadyGraph, onItems: (Estimate) -> 
                 OutlinedButton(onClick = {
                     // Save the whole recipe to the library (batch total stored once; per-serving derived).
                     vm.mutate { graph ->
-                        if (graph.savedMeals.any { it.inLibrary && it.sourceURL == url.trim() }) return@mutate // already saved
+                        // Already saved. One from before amounts were kept gains them.
+                        graph.savedMeals.firstOrNull { it.inLibrary && it.sourceURL == url.trim() }?.let { old -> if (old.ingredients.isEmpty()) { old.ingredients = ingredients; old.noteEdited() }; return@mutate }
                         val m = SavedMeal(name = r.name, createdAt = vm.tc.now(), servings = r.servings, sourceURL = url.trim(), origin = RecipeOrigin.IMPORTED)
-                        m.ensureUID(); r.items.forEachIndexed { i, it -> m.items.add(SavedMealItem(name = it.name, orderIndex = i, calories = it.calories, proteinGrams = it.protein, grams = it.grams, source = "ai", density = it.density, facts = it.facts)) }
+                        m.ensureUID(); m.ingredients = ingredients; r.items.forEachIndexed { i, it -> m.items.add(SavedMealItem(name = it.name, orderIndex = i, calories = it.calories, proteinGrams = it.protein, grams = it.grams, source = "ai", density = it.density, facts = it.facts)) }
                         graph.savedMeals.add(m)
                     }; vm.messages.post("Saved to your library")
                 }, Modifier.weight(1f)) { Text("Save recipe") }

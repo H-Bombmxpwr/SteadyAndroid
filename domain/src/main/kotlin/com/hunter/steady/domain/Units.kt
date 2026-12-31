@@ -20,22 +20,26 @@ enum class TemperatureUnit(val raw: String) { F("f"), C("c") }
 data class UnitSettings(
     val weight: WeightUnit = WeightUnit.LB, val length: LengthUnit = LengthUnit.INCHES, val distance: DistanceUnit = DistanceUnit.MI,
     val volume: VolumeUnit = VolumeUnit.OZ, val temperature: TemperatureUnit = TemperatureUnit.F,
+    /** Recipes and groceries. */ val food: FoodUnitSystem = FoodUnitSystem.US,
 ) {
     val isMetric get() = this == METRIC
     val isUS get() = this == US
 
-    /** "kg,cm,km,ml,c" */
-    fun encode() = listOf(weight.raw, length.raw, distance.raw, volume.raw, temperature.raw).joinToString(",")
+    /** "kg,cm,km,ml,c,metric" */
+    fun encode() = listOf(weight.raw, length.raw, distance.raw, volume.raw, temperature.raw, food.name.lowercase()).joinToString(",")
 
     companion object {
         val US = UnitSettings()
-        val METRIC = UnitSettings(WeightUnit.KG, LengthUnit.CM, DistanceUnit.KM, VolumeUnit.ML, TemperatureUnit.C)
+        val METRIC = UnitSettings(WeightUnit.KG, LengthUnit.CM, DistanceUnit.KM, VolumeUnit.ML, TemperatureUnit.C, FoodUnitSystem.METRIC)
 
         fun decode(s: String?): UnitSettings? {
-            val p = s?.split(",")?.takeIf { it.size == 5 } ?: return null
+            val p = s?.split(",")?.takeIf { it.size in 5..6 } ?: return null
+            val volume = VolumeUnit.entries.firstOrNull { it.raw == p[3] } ?: return null
             return UnitSettings(WeightUnit.entries.firstOrNull { it.raw == p[0] } ?: return null, LengthUnit.entries.firstOrNull { it.raw == p[1] } ?: return null,
-                DistanceUnit.entries.firstOrNull { it.raw == p[2] } ?: return null, VolumeUnit.entries.firstOrNull { it.raw == p[3] } ?: return null,
-                TemperatureUnit.entries.firstOrNull { it.raw == p[4] } ?: return null)
+                DistanceUnit.entries.firstOrNull { it.raw == p[2] } ?: return null, volume,
+                TemperatureUnit.entries.firstOrNull { it.raw == p[4] } ?: return null,
+                // Saved before recipes had a unit of their own: they go with whichever water is in.
+                if (p.size == 6) FoodUnitSystem.entries.firstOrNull { it.name.lowercase() == p[5] } ?: return null else if (volume == VolumeUnit.ML) FoodUnitSystem.METRIC else FoodUnitSystem.US)
         }
 
         /** What a new user starts with. Britain still drives and runs in miles. */

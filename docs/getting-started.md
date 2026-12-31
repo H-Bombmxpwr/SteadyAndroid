@@ -42,6 +42,10 @@ The first launch walks through a short setup. Nothing here is permanent — ever
 
 Your week starts empty. When you're ready, build your workouts in the [Workouts tab](workouts-and-fueling.md) and add them to your weekly schedule — the Day Plan only ever shows workouts you've put there, with the same name and time.
 
+### Units
+
+**Settings → Appearance → Units** has one switch, **US** or **Metric**, for everything: recipes and groceries, weight, height, distance, water and temperature. You can still change any one of them underneath. What you've logged stays the same.
+
 ## Permissions
 
 Permissions are optional and used for the feature you enable.

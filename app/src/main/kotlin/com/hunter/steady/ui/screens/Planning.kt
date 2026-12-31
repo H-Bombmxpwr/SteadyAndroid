@@ -59,6 +59,11 @@ private fun Library(vm: AppViewModel, g: SteadyGraph, edit: (SavedMeal) -> Unit)
     }
 }
 
+/** Each ingredient and how much, in the units picked in Settings. */
+@Composable
+fun IngredientRows(ingredients: List<RecipeIngredient>) = Column { ingredients.forEach { i ->
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(i.name, Modifier.weight(1f)); Dim(Kitchen.amount(i, Units.use.food), Modifier.widthIn(max = 200.dp)) } } }
+
 @Composable
 private fun RecipeEditor(vm: AppViewModel, m: SavedMeal, close: () -> Unit) {
     var name by remember { mutableStateOf(m.name) }
@@ -74,13 +79,14 @@ private fun RecipeEditor(vm: AppViewModel, m: SavedMeal, close: () -> Unit) {
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }) }
             item { Stepper("Makes", "${fmt(servings, 2)} servings", { servings = maxOf(0.25, servings - 1) }, { servings = minOf(48.0, servings + 1) }) }
+            val ingredients = m.shownIngredients
+            if (ingredients.isNotEmpty()) item { SteadyCard { SectionHeader("Ingredients"); Dim("For the whole recipe."); IngredientRows(ingredients) } }
             item { NumberField("Calories per serving", calPer, { calPer = it }, decimals = false) }
             item { NumberField("Protein per serving", proteinPer, { proteinPer = it }, suffix = "g") }
             item { NumberField("Carbs per serving", carbsPer, { carbsPer = it }, suffix = "g") }
             item { NumberField("Fat per serving", fatPer, { fatPer = it }, suffix = "g") }
             item { LabeledSwitch("Freezes well", freezes, { freezes = it }) }
             item { OutlinedTextField(steps, { steps = it }, Modifier.fillMaxWidth(), label = { Text("Steps (one per line)") }, minLines = 3) }
-            if (m.items.size > 1) item { Dim("Ingredients with nutrition: " + m.orderedItems.joinToString(", ") { it.name }) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!isNew) OutlinedButton(onClick = { vm.mutate { gr -> gr.savedMeals.removeAll { it.id == m.id } }; close() }, Modifier.weight(1f)) { Text("Delete") }

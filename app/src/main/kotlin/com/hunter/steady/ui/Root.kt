@@ -36,12 +36,11 @@ fun SteadyRoot(activity: FragmentActivity) {
     CompositionLocalProvider(LocalActivity provides activity) {
         SteadyTheme(ThemePalette.from(settings.palette), settings.appearance) {
             Surface(Modifier.fillMaxSize().imePadding(), color = LocalSteady.current.background) {
-                // Every amount on screen is worded by `Units`, so a change of unit draws everything again.
-                key(units) { when (val s = state) {
+                when (val s = state) {
                     LoadState.Loading -> Splash()
                     is LoadState.Failed -> Recovery(s.message) { vm.launch { vm.repo.load() } }
-                    is LoadState.Ready -> if (!s.graph.isOnboarded) OnboardingScreen(vm) else MainTabs(vm, s.graph)
-                } }
+                    is LoadState.Ready -> if (!s.graph.isOnboarded) key(units) { OnboardingScreen(vm) } else MainTabs(vm, s.graph, units)
+                }
             }
         }
     }
@@ -89,8 +88,12 @@ sealed class Overlay {
     data class Planning(val tab: PlanningTab = PlanningTab.PLAN) : Overlay()
 }
 
+/**
+ * Every amount on screen is worded by `Units`, so a change of [units] draws each screen again. All but Settings, where
+ * it's changed: that stays open where it was.
+ */
 @Composable
-fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
+fun MainTabs(vm: AppViewModel, g: SteadyGraph, units: UnitSettings) {
     val pager = rememberPagerState { Tab.entries.size }
     val scope = rememberCoroutineScope()
     val tab = Tab.entries[pager.currentPage]
@@ -147,7 +150,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         fun pop() { overlays.removeLastOrNull(); tabStates.removeState(overlayKey) }
         androidx.activity.compose.BackHandler { pop() }
         val close: () -> Unit = { pop() }
-        tabStates.SaveableStateProvider(overlayKey) { when (current) {
+        tabStates.SaveableStateProvider(overlayKey) { key(if (current is Overlay.Settings) Unit else units) { when (current) {
             is Overlay.AddFood -> AddFoodScreen(vm, g, current.date, current.meal, close)
             is Overlay.Day -> DayDetailScreen(vm, g, current.date, open, close)
             is Overlay.LogWorkout -> LogWorkoutScreen(vm, g, current.date, current.editId, close, current.named)
@@ -161,7 +164,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
             is Overlay.DayPlan -> DayPlanScreen(vm, g, open, current.date, close)
             is Overlay.AddSession -> AddSessionScreen(vm, g, current.date, close)
             Overlay.SweatTest -> SweatTestScreen(vm, g, close)
-        } }
+        } } }
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { UndoBar(vm); SnackbarHost(snackbar) }
         FriendBannerHost(vm, Modifier.align(Alignment.TopCenter)) { overlays.reset(Overlay.Friends(it, System.nanoTime())) }
         return@Box
@@ -190,16 +193,16 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         // Swipe sideways between tabs; each keeps its place.
         HorizontalPager(pager, Modifier.padding(pad).fillMaxSize(), key = { Tab.entries[it].name }) { i ->
             val t = Tab.entries[i]
-            tabStates.SaveableStateProvider(t.name) { when (t) {
+            tabStates.SaveableStateProvider(t.name) { key(units) { when (t) {
                 Tab.DASHBOARD -> DashboardScreen(vm, g, open)
                 Tab.DAY_PLAN -> DayPlanScreen(vm, g, open)
                 Tab.STATS -> StatsScreen(vm, g, open)
                 Tab.CALENDAR -> CalendarScreen(vm, g, open)
                 Tab.WORKOUTS -> WorkoutsScreen(vm, g, open)
-            } }
+            } } }
         }
     }
-    BadgeWatch(vm, g)
+    key(units) { BadgeWatch(vm, g) }
     FriendBannerHost(vm, Modifier.align(Alignment.TopCenter)) { overlays.reset(Overlay.Friends(it, System.nanoTime())) }
     }
 }

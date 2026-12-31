@@ -171,18 +171,21 @@ fun AppIconPicker(vm: AppViewModel, appIcon: String) {
 
 @Composable
 fun UnitsSection(vm: AppViewModel, units: UnitSettings) {
-    fun set(u: UnitSettings) { vm.updateSettings { it.copy(units = u.encode()) }
+    val ctx = LocalContext.current.applicationContext
+    fun set(u: UnitSettings) { vm.launch { vm.settingsStore.update { it.copy(units = u.encode()) }; vm.repo.graph?.let { Widgets.publish(ctx, it) } }
         if (u.volume != units.volume) { Units.use = u; vm.mutatePlan { p, _ -> p.waterStep = roundedWaterStep(p.waterStep) } } }
     SteadyCard {
         SectionHeader("Units", SteadyIcons.get("ruler"))
         ChoiceChips(listOf(UnitSettings.US to "US", UnitSettings.METRIC to "Metric"), listOf(UnitSettings.US to "US", UnitSettings.METRIC to "Metric").firstOrNull { it.first == units }, { it.second }) { set(it.first) }
         @Composable fun <T> pick(label: String, options: List<T>, now: T, name: (T) -> String, choose: (T) -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); ChoiceChips(options, now, name, choose) }
+        Dim("Sets everything below, and you can still change any one.")
+        pick("Recipes and groceries", FoodUnitSystem.entries, units.food, { if (it == FoodUnitSystem.US) "cups, oz" else "g, ml" }) { set(units.copy(food = it)) }
         pick("Weight", WeightUnit.entries, units.weight, { it.raw }) { set(units.copy(weight = it)) }
         pick("Height and body", LengthUnit.entries, units.length, { it.raw }) { set(units.copy(length = it)) }
         pick("Distance", DistanceUnit.entries, units.distance, { it.raw }) { set(units.copy(distance = it)) }
         pick("Water", VolumeUnit.entries, units.volume, { it.raw }) { set(units.copy(volume = it)) }
         pick("Temperature", TemperatureUnit.entries, units.temperature, { "°" + it.raw.uppercase() }) { set(units.copy(temperature = it)) }
-        Dim("Changes how amounts are shown and typed. What you've logged stays the same. Food amounts have their own units where you log them.")
+        Dim("Changes how amounts are shown and typed. What you've logged stays the same, and saved recipes change with it. Food you log has its own units where you log it.")
     }
 }
 

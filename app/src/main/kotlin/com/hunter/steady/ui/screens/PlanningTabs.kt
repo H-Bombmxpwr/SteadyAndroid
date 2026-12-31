@@ -112,7 +112,7 @@ private fun ChooseFood(vm: AppViewModel, g: SteadyGraph, date: LocalDate, meal: 
 @Composable
 fun Groceries(vm: AppViewModel, g: SteadyGraph) {
     val store = FoodPlanningStore(g, vm.tc)
-    val lines = store.groceryLines(); val trip = store.trip(lines); val system = g.plan!!.foodPlanning.unitSystem
+    val lines = store.groceryLines(); val trip = store.trip(lines); val system = Units.use.food
     var extra by remember { mutableStateOf("") }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -35,6 +35,8 @@ Paste a recipe website or a YouTube cooking video. Steady reads the ingredient l
 
 Then it asks the question that actually matters: **how many servings did you eat?** The recipe knows roughly how many it makes, and a stepper scales every number to the fraction you're logging. Cook a pot of chili, log one bowl, come back tomorrow and log another.
 
+Amounts come in the units you've picked in [Settings](getting-started.md#units): "2 cups" of flour, or 250 g. **Save recipe** keeps the ingredients and how much of each, so planning to cook it puts them on your grocery list.
+
 If a link can't be read — short-form video is hit-or-miss — Steady says so rather than inventing numbers.
 
 ## What gets recorded

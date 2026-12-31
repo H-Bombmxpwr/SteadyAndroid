@@ -477,6 +477,7 @@ data class FoodPlanningPreferences(
     val staples: Set<String> = emptySet(),
     val pantry: Map<String, PantryEntry> = emptyMap(),
     val prices: Map<String, Map<String, PriceQuote>> = emptyMap(),
+    /** As iOS has it. Here, [UnitSettings.food] decides. */
     val unitSystem: FoodUnitSystem = FoodUnitSystem.US,
     val ratings: List<RecipeRating> = emptyList(),
     val rejectedIdeas: List<String> = emptyList(),

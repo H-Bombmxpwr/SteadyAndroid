@@ -62,7 +62,7 @@ object Widgets {
 
     /** The grocery list as widgets see it: already ordered by trip stop, already worded. */
     private fun shopping(g: SteadyGraph, tc: TimeContext, lastRevision: Int): ShoppingSnapshot = runCatching {
-        val store = FoodPlanningStore(g, tc); val trip = store.trip(); val sys = g.plan!!.foodPlanning.unitSystem
+        val store = FoodPlanningStore(g, tc); val trip = store.trip(); val sys = Units.use.food
         val items = trip.stops.flatMap { st -> st.items.map { ShoppingItem(it.line.key, it.line.name, it.line.toBuyText(sys), st.store) } } +
             trip.unassigned.map { ShoppingItem(it.key, it.name, it.toBuyText(sys), "Groceries") }
         ShoppingSnapshot(lastRevision + 1, items, emptyList())
@@ -84,8 +84,9 @@ object Widgets {
     }
 
     suspend fun publish(ctx: Context, g: SteadyGraph) {
-        val snap = write(ctx, g) ?: return
+        // First: the grocery list is worded as it's written.
         (ctx.applicationContext as SteadyApp).container.settings.current().unitSettings?.let { Units.use = it }
+        val snap = write(ctx, g) ?: return
         runCatching { TodayWidget().updateAll(ctx); ProteinWidget().updateAll(ctx); GroceryWidget().updateAll(ctx) }
         runCatching { OngoingStatus.update(ctx, snap) }
     }

@@ -8,19 +8,20 @@ import kotlin.math.ceil
 // Port of 75/Services/FoodPlanning: FoodPlanningStore.swift, GroceryPlanner.swift, PrepPlanner.swift, CookSplit.swift.
 // Planning, purchasing, cooking and eating stay separate records; only `log` writes FoodLogs, once per operation id.
 
-data class GroceryDemand(val key: String, val name: String, val category: GroceryCategory, val quantity: Double?, val unit: FoodBaseUnit, val usedIn: String)
+data class GroceryDemand(val key: String, val name: String, val category: GroceryCategory, val quantity: Double?, val unit: FoodBaseUnit, val usedIn: String,
+    /** What the grams take up, when it can be measured in cups. See [Kitchen.mlPerGram]. */ val mlPerGram: Double? = null)
 
 data class GroceryLine(
     val key: String, val name: String, val category: GroceryCategory, val needed: Map<FoodBaseUnit, Double>, val pantry: Map<FoodBaseUnit, Double>,
     val purchased: Map<FoodBaseUnit, Double>, val toBuy: Map<FoodBaseUnit, Double>, val surplus: Map<FoodBaseUnit, Double>, val haveAll: Boolean,
-    val isStaple: Boolean, val unresolved: Int, val usedIn: List<String>, val extraID: String?,
+    val isStaple: Boolean, val unresolved: Int, val usedIn: List<String>, val extraID: String?, val mlPerGram: Double? = null,
 ) {
     val isExtra get() = extraID != null
     val isCovered get() = haveAll || (toBuy.values.all { it < 0.0001 } && unresolved == 0)
     val hasPurchases get() = purchased.values.any { it > 0.0001 }
     val hasSurplus get() = surplus.values.any { it > 0.0001 }
     fun text(amounts: Map<FoodBaseUnit, Double>, system: FoodUnitSystem) = listOf(FoodBaseUnit.COUNT, FoodBaseUnit.GRAMS, FoodBaseUnit.MILLILITERS)
-        .mapNotNull { u -> amounts[u]?.takeIf { it > 0.0001 }?.let { QuantityFormatter.string(it, u, system) } }.joinToString(" + ")
+        .mapNotNull { u -> amounts[u]?.takeIf { it > 0.0001 }?.let { QuantityFormatter.string(it, u, system, mlPerGram) } }.joinToString(" + ")
     fun toBuyText(system: FoodUnitSystem): String {
         val main = text(toBuy, system)
         if (unresolved > 0) { val c = if (unresolved == 1) "1 amount to check" else "$unresolved amounts to check"; return if (main.isEmpty()) c else "$main + $c" }
@@ -30,7 +31,7 @@ data class GroceryLine(
 
 object GroceryPlanner {
     private class Partial(var name: String, var category: GroceryCategory) {
-        val needed = mutableMapOf<FoodBaseUnit, Double>(); var unresolved = 0; val usedIn = mutableListOf<String>(); var extraID: String? = null
+        val needed = mutableMapOf<FoodBaseUnit, Double>(); var unresolved = 0; val usedIn = mutableListOf<String>(); var extraID: String? = null; var mlPerGram: Double? = null
     }
 
     fun lines(demand: List<GroceryDemand>, extras: List<GroceryExtra>, pantry: Map<String, PantryEntry>, staples: Set<String>, purchases: List<GroceryPurchase>): List<GroceryLine> {
@@ -42,6 +43,7 @@ object GroceryPlanner {
             val p = merged.getOrPut(key) { Partial(item.name, item.category) }
             val q = item.quantity
             if (q != null && q > 0 && q.isFinite()) p.needed[item.unit] = (p.needed[item.unit] ?: 0.0) + q else p.unresolved += 1
+            if (p.mlPerGram == null) p.mlPerGram = item.mlPerGram
             if (item.usedIn !in p.usedIn) p.usedIn.add(item.usedIn)
         }
         for (e in extras.filter { it.boughtAt == null }) {
@@ -71,7 +73,7 @@ object GroceryPlanner {
                 if (extra > 0.0001) surplus[u] = extra
             }
             GroceryLine(key, p.name.take(1).uppercase() + p.name.drop(1), p.category, p.needed.toMap(), pantryAmounts, bought, toBuy, surplus, haveAll,
-                isStaple, if (haveAll) 0 else p.unresolved, p.usedIn.toList(), p.extraID)
+                isStaple, if (haveAll) 0 else p.unresolved, p.usedIn.toList(), p.extraID, p.mlPerGram)
         }.sortedWith(compareBy({ it.category.label }, { it.name }))
     }
 
@@ -106,11 +108,17 @@ object GroceryPlanner {
 }
 
 object QuantityFormatter {
-    fun string(q: Double, unit: FoodBaseUnit, system: FoodUnitSystem): String = when (unit) {
+    /** [mlPerGram] lets a weight be said in cups, for someone who cooks with them. */
+    fun string(q: Double, unit: FoodBaseUnit, system: FoodUnitSystem, mlPerGram: Double? = null): String = when (unit) {
         FoodBaseUnit.COUNT -> fraction(q)
-        FoodBaseUnit.GRAMS -> if (system == FoodUnitSystem.METRIC) (if (q >= 1000) "${trim(q / 1000)} kg" else "${q.roundToIntSwift()} g") else { val oz = q / 28.3495; if (oz >= 16) "${trim(oz / 16)} lb" else "${fraction(oz, 0.25)} oz" }
+        FoodBaseUnit.GRAMS -> if (system == FoodUnitSystem.METRIC) (if (q >= 1000) "${trim(q / 1000)} kg" else "${q.roundToIntSwift()} g") else if (mlPerGram != null) string(q * mlPerGram, FoodBaseUnit.MILLILITERS, system) else { val oz = q / 28.3495; if (oz >= 16) "${trim(oz / 16)} lb" else "${fraction(oz, 0.25)} oz" }
         FoodBaseUnit.MILLILITERS -> if (system == FoodUnitSystem.METRIC) (if (q >= 1000) "${trim(q / 1000)} L" else "${q.roundToIntSwift()} ml") else when {
-            q < 14.8 -> "${fraction(q / 4.92892, 0.25)} tsp"; q < 59 -> "${fraction(q / 14.7868, 0.5)} tbsp"; q >= 946 -> "${trim(q / 946.353)} qt"; else -> "${fraction(q / 236.588, 0.25)} cup"
+            q < 0.45 -> "a pinch"; q < 0.92 -> "⅛ tsp"
+            // Just under a tablespoon, so that one isn't shown as 3 tsp.
+            q < 14.7 -> "${fraction(q / 4.92892, 0.25)} tsp"; q < 59 -> "${fraction(q / 14.7868, 0.5)} tbsp"
+            // Nobody measures flour in quarts, so not until there's a lot.
+            q >= 1890 -> "${trim(q / 946.353)} qt"
+            else -> { val c = fraction(q / 236.588, 0.25); "$c ${if (c == "1" || c[0] !in '0'..'9') "cup" else "cups"}" }
         }
     }
     private fun trim(v: Double): String { val t = "%.1f".format(java.util.Locale.US, v); return if (t.endsWith(".0")) t.dropLast(2) else t }
@@ -528,7 +536,7 @@ class FoodPlanningStore(val g: SteadyGraph, val tc: TimeContext, val storeOverri
     fun demand(): List<GroceryDemand> {
         val out = mutableListOf<GroceryDemand>()
         fun add(r: SavedMeal, portions: Double) { val f = portions / maxOf(0.25, r.servings)
-            r.ingredients.forEach { out.add(GroceryDemand(GroceryPlanner.normalize(it.name), it.name, it.category, it.quantity?.let { q -> q * f }, it.unit, r.name)) } }
+            r.ingredients.forEach { out.add(GroceryDemand(GroceryPlanner.normalize(it.name), it.name, it.category, it.quantity?.let { q -> q * f }, it.unit, r.name, Kitchen.mlPerGram(it))) } }
         openSessions().forEach { s -> recipe(s.recipeUID)?.let { add(it, s.portions) } }
         for (a in g.assignments.filter { it.status == AssignmentStatus.PLANNED && it.date >= today && it.batchID == null }) when (a.source) {
             MealSourceKind.COOK -> recipe(a.recipeUID)?.takeIf { it.makeFresh }?.let { add(it, a.productionPortions) }

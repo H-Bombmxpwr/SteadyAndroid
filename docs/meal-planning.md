@@ -30,5 +30,7 @@ A Groceries home-screen widget is available. Check items in the app; checking th
 
 Saved meals and full recipes live in the library. The bundled Discover catalog includes recipe source links; it is not a live recipe feed. Manual recipes and planning work without an AI key.
 
+Open a recipe to see its ingredients and amounts. They follow **Recipes and groceries** under [Units](getting-started.md#units), and so does the grocery list. Changing it changes every recipe you've saved. A recipe imported before Steady kept the recipe's own amounts shows them worked out from each ingredient's weight; import the same link again and save it to get the original ones.
+
 {.next}
 Next: [AI features →](ai-features.md)
