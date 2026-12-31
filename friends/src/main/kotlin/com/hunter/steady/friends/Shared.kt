@@ -102,7 +102,10 @@ object DayKey {
     fun isCurrent(now: Instant) = endsAt?.let { it > now } ?: (createdAt.plusSeconds(30 * 86400L) > now)
 }
 @Serializable data class FriendReply(val about: String, val answer: String, val at: At) { val yes get() = answer == "yes" }
-@Serializable data class ReactionRecord(val on: String, val emoji: String)
+@Serializable data class ReactionRecord(val on: String, val emoji: String) {
+    /** What the iPhone app offers on a message, in its order. */
+    companion object { val CHOICES = listOf("❤️", "👍", "😂", "🔥", "💪", "👏") }
+}
 
 // MARK: Coaching
 

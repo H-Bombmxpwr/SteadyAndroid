@@ -72,7 +72,7 @@ fun ConversationScreen(ui: FriendsUi, chat: Chat) { with(ui) {
     val look = LocalSteady.current; val lines = remember(s, chat) { s.messages(chat) }; val waiting = s.outbox.filter { it.category != "update" && it.to == chat.person && it.group == chat.group }; val name = chatName(chat)
     // Not saved: coming back to a conversation starts at the newest message, not wherever it was left.
     val list = remember(chat) { LazyListState() }; val scope = rememberCoroutineScope()
-    var text by rememberSaveable { mutableStateOf("") }; var photo by remember { mutableStateOf<Picked?>(null) }; var held by remember { mutableStateOf<Item?>(null) }; var editing by remember { mutableStateOf<Item?>(null) }; var later by remember { mutableStateOf(false) }; var reporting by remember { mutableStateOf<Item?>(null) }
+    var text by rememberSaveable { mutableStateOf("") }; var photo by remember { mutableStateOf<Picked?>(null) }; var held by remember { mutableStateOf<String?>(null) }; var editing by remember { mutableStateOf<Item?>(null) }; var later by remember { mutableStateOf(false) }; var reporting by remember { mutableStateOf<Item?>(null) }
     val pick = rememberPhotoPicker(onError = { vm.messages.post(it) }) { photo = it }; val typing by social.engine.typing.collectAsState(); val there = chat.group?.let { s.group(it) != null } ?: s.friends.any { it.id == chat.person }
     val reactions = remember(s) { s.records("r-", ReactionRecord.serializer()).groupBy({ it.second.on }, { it.first to it.second.emoji }) }
     DisposableEffect(chat) { social.reading = chat.key; onDispose { if (social.reading == chat.key) social.reading = null } }
@@ -84,6 +84,16 @@ fun ConversationScreen(ui: FriendsUi, chat: Chat) { with(ui) {
     LaunchedEffect(rows.firstOrNull()?.id, waiting.size) { if (list.firstVisibleItemIndex < 4) list.animateScrollToItem(0) }
     LaunchedEffect(nowTyping.isNotEmpty()) { if (nowTyping.isNotEmpty() && list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
     fun send(at: Instant? = null) { social.engine.send(chat, text.trim(), social.engine.myName, topic = if (lines.lastOrNull { it.body?.isNote == false }?.let { it.owner != me } == true) "reply" else null, photo = photo?.jpeg, size = photo?.size, at = at); text = ""; photo = null; scope.launch { list.scrollToItem(0) } }
+    /** Opens at the message it's about. */
+    @Composable fun Options(m: Item) { val mine = m.owner == me; val my = reactions[m.id].orEmpty().firstOrNull { it.first == me }?.second; val clip = androidx.compose.ui.platform.LocalClipboard.current; val fresh = m.scheduled || m.at > System.currentTimeMillis() - 15 * 60_000
+        DropdownMenu(held == m.id, { held = null }, shape = RoundedCornerShape(18.dp), containerColor = look.surface2) {
+            if (!m.scheduled) { Row(Modifier.padding(horizontal = 8.dp)) { ReactionRecord.CHOICES.forEach { e -> Text(e, Modifier.clip(CircleShape).background(if (my == e) look.accent.copy(alpha = .35f) else Color.Transparent).clickable { social.engine.react(m, if (my == e) null else e); held = null }.padding(9.dp).semantics { contentDescription = if (my == e) "Remove $e" else "React $e" }, style = MaterialTheme.typography.titleLarge) } }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = look.hairline) }
+            @Composable fun choice(words: String, danger: Boolean = false, go: () -> Unit) = Text(words, Modifier.fillMaxWidth().clickable { held = null; go() }.padding(horizontal = 16.dp, vertical = 12.dp), color = if (danger) MaterialTheme.colorScheme.error else look.primary)
+            if (!m.body?.text.isNullOrBlank()) choice("Copy") { vm.launch { clip.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("Message", m.body!!.text))) } }
+            if (mine && fresh && m.body != null) choice("Edit") { editing = m }; if (mine && m.scheduled) choice("Send now") { act { val b = m.body!!; social.engine.unsend(m.id); social.engine.send(chat, b.text, social.engine.myName, b.kind, b.topic, b.photo?.let { social.engine.photo(it) }, b.photo?.let { it.width to it.height }) } }
+            if (mine) choice(if (m.scheduled) "Don't send" else "Unsend for everyone", true) { act { social.engine.unsend(m.id) } } else choice("Report", true) { reporting = m }
+            Dim((if (m.scheduled) "Goes ${dayInWords(m.time.localDay())}" else dayWords(m.time.localDay())) + ", ${m.time.clock()}" + if (m.edited != null) ", edited" else "", Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) } }
     SkyScaffold(topBar = { BackTopBar(name, back) { IconButton({ go(if (chat.group != null) "group/${chat.group}" else "friend/${chat.person}") }) { Icon(Icons.Default.Info, "About $name") } } },
         bottomBar = { if (there) Column(Modifier.background(look.background)) {
             photo?.let { Box(Modifier.padding(8.dp)) { Image(it.preview.asImageBitmap(), "Photo to send", Modifier.height(120.dp).clip(RoundedCornerShape(12.dp))); IconButton({ photo = null }, Modifier.align(Alignment.TopEnd)) { Icon(Icons.Default.Cancel, "Remove photo", tint = Color.White) } } }
@@ -91,7 +101,7 @@ fun ConversationScreen(ui: FriendsUi, chat: Chat) { with(ui) {
         else Dim("You can't write here any more.", Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
             if (nowTyping.isNotEmpty()) item("typing") { Dim("${joined(nowTyping)} ${if (nowTyping.size == 1) "is" else "are"} typing…") }
-            items(scheduled.reversed(), key = { it.id }) { m -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { Bubble(ui, m, true, emptyList(), faded = true) { held = m }; Dim("Goes ${dayInWords(m.time.localDay())} at ${m.time.clock()}") } }
+            items(scheduled.reversed(), key = { it.id }) { m -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { Bubble(ui, m, true, emptyList(), faded = true, menu = { Options(m) }) { held = m.id }; Dim("Goes ${dayInWords(m.time.localDay())} at ${m.time.clock()}") } }
             items(waiting.reversed(), key = { it.id }) { o -> val b = remember(o.content) { Item(o.id, "message", me, at = o.made, content = o.content) }
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { Bubble(ui, b, true, emptyList(), faded = true) {}
                     if (o.failed != null) Row(verticalAlignment = Alignment.CenterVertically) { Text(o.failed!!, Modifier.weight(1f, false), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall); TextButton({ social.engine.tryAgain(o.id) }) { Text("Try again") }; TextButton({ social.engine.discard(o.id) }) { Text("Discard") } } else Dim("Sending…") } }
@@ -99,17 +109,10 @@ fun ConversationScreen(ui: FriendsUi, chat: Chat) { with(ui) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (body?.isNote == true) Alignment.CenterHorizontally else if (mine) Alignment.End else Alignment.Start) {
                     if (before == null || before.time.localDay() != m.time.localDay()) Dim(dayWords(m.time.localDay()), Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp, bottom = 4.dp))
                     if (body?.isNote == true) Dim((if (mine) "You: " else "${s.name(m.owner)}: ") + body.text, Modifier.padding(vertical = 4.dp))
-                    else { if (chat.group != null && !mine && before?.owner != m.owner) Dim(s.name(m.owner), Modifier.padding(start = 6.dp)); Bubble(ui, m, mine, reactions[m.id].orEmpty()) { held = m }
+                    else { if (chat.group != null && !mine && before?.owner != m.owner) Dim(s.name(m.owner), Modifier.padding(start = 6.dp)); Bubble(ui, m, mine, reactions[m.id].orEmpty(), menu = { Options(m) }) { held = m.id }
                         if (mine && n == rows.indexOfFirst { it.owner == me && it.body?.isNote != true }) seenBy(ui, chat, m)?.let { Dim(it) } } } }
             item("privacy") { Dim("🔒 Only the people in this conversation can read it. Messages are kept for 90 days.", Modifier.fillMaxWidth().padding(vertical = 14.dp)) }
         } }
-    held?.let { m -> val mine = m.owner == me; val my = reactions[m.id].orEmpty().firstOrNull { it.first == me }?.second; val clip = androidx.compose.ui.platform.LocalClipboard.current; val fresh = m.scheduled || m.at > System.currentTimeMillis() - 15 * 60_000
-        AlertDialog({ held = null }, confirmButton = {}, text = { Column { if (!m.scheduled) Row { FeedAnswers.EMOJI.forEach { e -> Text(e, Modifier.clip(CircleShape).background(if (my == e) look.accent.copy(alpha = .35f) else Color.Transparent).clickable { social.engine.react(m, if (my == e) null else e); held = null }.padding(10.dp), style = MaterialTheme.typography.titleLarge) } }
-            @Composable fun choice(words: String, danger: Boolean = false, go: () -> Unit) = Text(words, Modifier.fillMaxWidth().clickable { held = null; go() }.padding(vertical = 12.dp), color = if (danger) MaterialTheme.colorScheme.error else look.primary)
-            if (!m.body?.text.isNullOrBlank()) choice("Copy") { vm.launch { clip.setClipEntry(androidx.compose.ui.platform.ClipEntry(android.content.ClipData.newPlainText("Message", m.body!!.text))) } }
-            if (mine && fresh && m.body != null) choice("Edit") { editing = m }; if (mine && m.scheduled) choice("Send now") { act { val b = m.body!!; social.engine.unsend(m.id); social.engine.send(chat, b.text, social.engine.myName, b.kind, b.topic, b.photo?.let { social.engine.photo(it) }, b.photo?.let { it.width to it.height }) } }
-            if (mine) choice(if (m.scheduled) "Don't send" else "Unsend for everyone", true) { act { social.engine.unsend(m.id) } } else choice("Report", true) { reporting = m }
-            Dim((if (m.scheduled) "Goes ${dayInWords(m.time.localDay())}" else dayWords(m.time.localDay())) + ", ${m.time.clock()}" + if (m.edited != null) ", edited" else "") } }) }
     editing?.let { m -> var words by remember { mutableStateOf(m.body?.text.orEmpty().let { androidx.compose.ui.text.input.TextFieldValue(it, androidx.compose.ui.text.TextRange(it.length)) }) }; AlertDialog({ editing = null }, title = { Text("Edit message") }, text = { OutlinedTextField(words, { if (it.text.length <= 4000) words = it }, Modifier.fillMaxWidth()) }, confirmButton = { TextButton({ editing = null; act { social.engine.edit(m, words.text.trim()) } }, enabled = words.text.isNotBlank() || m.body?.photo != null) { Text("Save") } }, dismissButton = { TextButton({ editing = null }) { Text("Cancel") } }) }
     if (later) { val soon = remember { java.time.ZonedDateTime.now().plusHours(1) }; var day by remember { mutableStateOf(soon.toLocalDate()) }; var at by remember { mutableIntStateOf(soon.hour * 60 + soon.minute) }; val whenAt = day.atTime(at / 60, at % 60).atZone(ZoneId.systemDefault()).toInstant()
         AlertDialog({ later = false }, title = { Text("Send later") }, text = { Column { WhenRow(day, at, label = false) { d, t -> day = d; at = t }; Dim("It goes at that time even if your phone is off. You can change or stop it until then.") } }, confirmButton = { TextButton({ later = false; send(whenAt) }, enabled = whenAt > Instant.now().plusSeconds(60)) { Text("Schedule") } }, dismissButton = { TextButton({ later = false }) { Text("Cancel") } }) }
@@ -123,14 +126,17 @@ private fun seenBy(ui: FriendsUi, chat: Chat, m: Item): String? { with(ui) { if 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(ui: FriendsUi, m: Item, mine: Boolean, reactions: List<Pair<String, String>>, faded: Boolean = false, onHold: () -> Unit) { val look = LocalSteady.current; val b = m.body
-    Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
-        Column(Modifier.alpha(if (faded) .6f else 1f).clip(RoundedCornerShape(18.dp)).background(if (mine) look.accent else look.surface).combinedClickable(onClickLabel = "React or more", onLongClick = onHold, onClick = onHold)) {
-            b?.photo?.let { SealedPicture(ui, it, 320) }
+private fun Bubble(ui: FriendsUi, m: Item, mine: Boolean, reactions: List<Pair<String, String>>, faded: Boolean = false, menu: @Composable () -> Unit = {}, onHold: () -> Unit) { val look = LocalSteady.current; val b = m.body
+    Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f, false).widthIn(max = 300.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+        Box { menu(); Column(Modifier.alpha(if (faded) .6f else 1f).clip(RoundedCornerShape(18.dp)).background(if (mine) look.accent else look.surface).combinedClickable(onClickLabel = "React or more", onLongClick = onHold, onClick = onHold)) {
+            b?.photo?.let { SealedPicture(ui, it, 320, onHold = onHold) }
             if (b == null) Row(Modifier.padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Lock, null, Modifier.size(14.dp), tint = look.textDim); Text(" " + m.words(), color = look.textDim, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
-            else if (b.text.isNotBlank()) Text(b.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = if (mine) look.onAccent else look.primary) }
+            else if (b.text.isNotBlank()) Text(b.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = if (mine) look.onAccent else look.primary) } }
         val note = listOfNotNull("nudge".takeIf { b?.kind == "nudge" }, "edited".takeIf { m.edited != null }); if (note.isNotEmpty()) Dim(note.joinToString(" · "))
-        if (reactions.isNotEmpty()) Text(reactions.map { it.second }.distinct().joinToString(" ") + if (reactions.size > 1) " ${reactions.size}" else "", Modifier.offset(y = (-6).dp).clip(CircleShape).background(look.surface2).padding(horizontal = 8.dp, vertical = 3.dp).semantics { contentDescription = reactions.joinToString { "${ui.nameOf(it.first)} reacted ${it.second}" } }, style = MaterialTheme.typography.bodySmall)
+        if (reactions.isNotEmpty()) Text(reactions.map { it.second }.distinct().joinToString(" ") + if (reactions.size > 1) " ${reactions.size}" else "", Modifier.offset(y = (-6).dp).clip(CircleShape).background(look.surface2).clickable(onClickLabel = "React or more", onClick = onHold).padding(horizontal = 8.dp, vertical = 3.dp).semantics { contentDescription = reactions.joinToString { "${ui.nameOf(it.first)} reacted ${it.second}" } }, style = MaterialTheme.typography.bodySmall)
+    }
+        // On what others wrote, until I've reacted. Holding any message does the same.
+        if (!mine && reactions.none { it.first == ui.me }) IconButton(onHold, Modifier.size(40.dp)) { Icon(Icons.Default.AddReaction, "React", Modifier.size(18.dp), tint = look.textDim) }
     } }
 
 @Composable

@@ -179,10 +179,11 @@ fun FeedCard(ui: FriendsUi, item: FeedItem, full: Boolean = false, onOpen: () ->
     if (reporting && post != null) ReportDialog(ui, item.ownerID, "Post ${post.postID}:\n${post.text}", { reporting = false }) { social.hide(item) }
 } }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SealedPicture(ui: FriendsUi, ref: PhotoRef, maxHeight: Int, modifier: Modifier = Modifier) { val look = LocalSteady.current; val image = sealedPhoto(ui.social, ref, 1440); val shape = if (ref.width > 0 && ref.height > 0) ref.width.toFloat() / ref.height else 1.3f
+fun SealedPicture(ui: FriendsUi, ref: PhotoRef, maxHeight: Int, modifier: Modifier = Modifier, onHold: (() -> Unit)? = null) { val look = LocalSteady.current; val image = sealedPhoto(ui.social, ref, 1440); val shape = if (ref.width > 0 && ref.height > 0) ref.width.toFloat() / ref.height else 1.3f
     var big by remember { mutableStateOf(false) }
-    Box(modifier.heightIn(max = maxHeight.dp).aspectRatio(shape.coerceIn(.45f, 2.4f)).clip(RoundedCornerShape(14.dp)).background(look.surface2).clickable(image != null) { big = true }, contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(max = maxHeight.dp).aspectRatio(shape.coerceIn(.45f, 2.4f)).clip(RoundedCornerShape(14.dp)).background(look.surface2).combinedClickable(image != null || onHold != null, onLongClick = onHold) { if (image != null) big = true }, contentAlignment = Alignment.Center) {
         if (image != null) Image(image.asImageBitmap(), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Icon(Icons.Default.Image, "Photo, loading", tint = look.textDim) }
     if (big && image != null) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) { Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = false }, contentAlignment = Alignment.Center) { Image(image.asImageBitmap(), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } }
 }

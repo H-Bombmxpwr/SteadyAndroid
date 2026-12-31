@@ -26,7 +26,7 @@ They never see your weight, food, calories, amounts, progress photos, cycle or h
 
 ## Messages
 
-Write to one friend or a group of up to 20. You can send photos, react, edit a message for 15 minutes, take one back at any time, and set one to go later. You can turn read receipts off; then you don't see other people's either.
+Write to one friend or a group of up to 20. You can send photos, edit a message for 15 minutes, take one back at any time, and set one to go later. To react with an emoji, tap the smiley beside a message or hold any message or photo; tap the same emoji again to take it off. You can turn read receipts off; then you don't see other people's either.
 
 Notifications are opened on your phone. To keep what a message says off your screen, turn on **Hide what messages say**.
 
