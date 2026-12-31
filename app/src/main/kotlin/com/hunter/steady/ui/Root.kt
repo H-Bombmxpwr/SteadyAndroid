@@ -83,7 +83,8 @@ sealed class Overlay {
     object SweatTest : Overlay()
     object Photos : Overlay()
     object WeightHistory : Overlay()
-    object Friends : Overlay()
+    /** [link] is what was tapped: "chat/p:…", "train". [n] tells two taps apart. */
+    data class Friends(val link: String? = null, val n: Long = 0) : Overlay()
     object Cycle : Overlay()
     data class Planning(val tab: PlanningTab = PlanningTab.PLAN) : Overlay()
 }
@@ -119,7 +120,8 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         }
     }
     LaunchedEffect(link) {
-        when (link) {
+        val to = link; if (to != null && to.startsWith("friends")) overlays.reset(Overlay.Friends(to.removePrefix("friends").removePrefix("/").ifEmpty { null }, System.nanoTime()))
+        when (to) {
             "log-food" -> overlays.reset(Overlay.AddFood(vm.today))
             "log-workout" -> overlays.reset(Overlay.LogWorkout(vm.today))
             "today" -> overlays.reset(Overlay.Day(vm.today))
@@ -152,7 +154,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
             is Overlay.Settings -> SettingsScreen(vm, g, open, close, current.page)
             Overlay.Photos -> PhotosScreen(vm, g, close)
             Overlay.WeightHistory -> WeightHistoryScreen(vm, g, close)
-            Overlay.Friends -> FriendsScreen(vm, g, close)
+            is Overlay.Friends -> FriendsScreen(vm, g, close, current.link)
             Overlay.Cycle -> CycleScreen(vm, g, close)
             is Overlay.Planning -> PlanningScreen(vm, g, close, current.tab)
             Overlay.Badges -> BadgesScreen(vm, g, close)
@@ -161,6 +163,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
             Overlay.SweatTest -> SweatTestScreen(vm, g, close)
         } }
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { UndoBar(vm); SnackbarHost(snackbar) }
+        FriendBannerHost(vm, Modifier.align(Alignment.TopCenter)) { overlays.reset(Overlay.Friends(it, System.nanoTime())) }
         return@Box
     }
     // Back from any other tab returns to the Dashboard first; back from the Dashboard leaves the app.
@@ -197,6 +200,7 @@ fun MainTabs(vm: AppViewModel, g: SteadyGraph) {
         }
     }
     BadgeWatch(vm, g)
+    FriendBannerHost(vm, Modifier.align(Alignment.TopCenter)) { overlays.reset(Overlay.Friends(it, System.nanoTime())) }
     }
 }
 

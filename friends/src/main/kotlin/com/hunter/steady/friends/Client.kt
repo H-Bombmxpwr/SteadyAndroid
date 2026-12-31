@@ -196,6 +196,9 @@ class Friends(origin: String, private val store: FriendsStore, private val platf
         hangUp(); forget(); keepSecrets(null); synchronized(this) { current.value = Snapshot() }
     }
 
+    /** This device only. The others, and what's on the server, stay. */
+    suspend fun leave() = syncing.withLock { hangUp(); forget(); keepSecrets(null); synchronized(this) { current.value = Snapshot() } }
+
     /** What a password-protected backup carries, so friends survive a lost phone. */
     fun keysForBackup(): String? = secrets?.let { s -> buildJsonObject { put("person", s.person); put("sign", s.sign); putJsonArray("boxes") { s.boxes.forEach { add(it) } }
         put("pins", json.encodeToJsonElement(pinType, state.value.pins)); put("checked", json.encodeToJsonElement(SetSerializer(String.serializer()), state.value.checked)) }.toString() }
@@ -577,6 +580,8 @@ class Friends(origin: String, private val store: FriendsStore, private val platf
         // Each group gets its own copy, made again with the new one.
         change { s -> s.copy(mine = s.mine.filterKeys { !it.startsWith("profile-") }) }; soon()
     }
+    /** On a phone that took over from another one: the name is already out there. */
+    fun knownAs(name: String) = store.set("name", name)
     val myName get() = store.value("name").orEmpty()
     private fun profiles() {
         val s = state.value; val name = myName.ifEmpty { return }

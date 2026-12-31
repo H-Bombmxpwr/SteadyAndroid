@@ -37,7 +37,7 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
     var confirmErase by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
-        scope.launch { status = runCatching { withContext(Dispatchers.IO) { val bytes = AndroidBackup.export(ctx, vm.repo.graph!!, includeCycle, includePhotos, password.ifBlank { null })
+        scope.launch { status = runCatching { withContext(Dispatchers.IO) { val bytes = AndroidBackup.export(ctx, vm.repo.graph!!, includeCycle, includePhotos, password.ifBlank { null }, vm.social.forBackup())
             ctx.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }; "Backup saved." }.getOrElse { "Export failed: ${it.message}" } }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -61,7 +61,9 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
                                     cur.assignments.clear(); cur.assignments.addAll(graph.assignments); cur.prepSessions.clear(); cur.prepSessions.addAll(graph.prepSessions)
                                     cur.batches.clear(); cur.batches.addAll(graph.batches); cur.purchases.clear(); cur.purchases.addAll(graph.purchases)
                                     cur.extras.clear(); cur.extras.addAll(graph.extras); cur.windows.clear(); cur.windows.addAll(graph.windows) }
-                                status = "Restored. Your AI key, PIN, Health Connect and reminders never travel in a backup, so set those again."
+                                // The same person on this phone, so friends don't have to add them again.
+                                val friends = r.archive.friends?.let { kept -> try { if (vm.social.fromBackup(kept)) " Your friends are back too." else "" } catch (e: Exception) { " Friends couldn't come back: ${com.hunter.steady.platform.Social.words(e)} Import again to retry." } }.orEmpty()
+                                status = "Restored.$friends Your AI key, PIN, Health Connect and reminders never travel in a backup, so set those again."
                             }
                         }
                     }
@@ -91,7 +93,7 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
         LabeledSwitch("Include progress photos", includePhotos, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.PHOTOS) { ok, _ -> if (ok) includePhotos = true } else includePhotos = false })
         LabeledSwitch("Include cycle log", includeCycle, { on -> if (on) vm.lock.authenticate(activity, ProtectedArea.CYCLE) { ok, _ -> if (ok) includeCycle = true } else includeCycle = false }, "Off by default, since the cycle log is meant to stay on this phone.")
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password (optional, recommended)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-        Dim("A lost password can't be recovered. Without one the file is readable by anyone who gets it.")
+        Dim("A lost password can't be recovered. Without one the file is readable by anyone who gets it." + if (vm.social.state.collectAsState().value.on) " Your friends come back on a new phone only from a file with a password." else "")
         Button(onClick = { exportLauncher.launch("steady-backup-${vm.today}.json") }) { Text("Export backup") }
         Text("Import", fontWeight = FontWeight.SemiBold)
         OutlinedTextField(legacyZone, { legacyZone = it }, Modifier.fillMaxWidth(), label = { Text("iPhone backup time zone (e.g. America/Chicago)") }, singleLine = true)
@@ -104,9 +106,9 @@ fun DataSettings(vm: AppViewModel, g: SteadyGraph) {
     pendingImport?.let { (msg, go) -> AlertDialog(onDismissRequest = { pendingImport = null }, title = { Text("Import preview") }, text = { Text(msg) },
         confirmButton = { TextButton(onClick = { pendingImport = null; go() }) { Text("Import") } }, dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } }) }
     if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false }, title = { Text("Erase everything?") },
-        text = { Text("Deletes the journal, photos, recipes, plans, reminders, settings, AI key and PIN from this phone. It can't be undone. Export first if you might want it back.") },
+        text = { Text("Deletes the journal, photos, recipes, plans, reminders, settings, AI key and PIN from this phone. It can't be undone. Export first if you might want it back." + if (vm.social.state.value.on) "\n\nThis phone also leaves Friends. If it's your only phone, that deletes your messages and posts from the server, and friends would have to add you again." else "") },
         confirmButton = { TextButton(onClick = { confirmErase = false; scope.launch {
-            Reminders.cancelAll(ctx); PhotoStore(ctx).dir.deleteRecursively(); com.hunter.steady.platform.AutoBackup(ctx).stop(); SecretStore(ctx).clearAll(); vm.lock.clearPin(); vm.settingsStore.clear(); vm.repo.eraseAll()
+            vm.social.forget(); Reminders.cancelAll(ctx); PhotoStore(ctx).dir.deleteRecursively(); com.hunter.steady.platform.AutoBackup(ctx).stop(); SecretStore(ctx).clearAll(); vm.lock.clearPin(); vm.settingsStore.clear(); vm.repo.eraseAll()
             ctx.cacheDir.deleteRecursively() } }) { Text("Erase") } }, dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } })
 }
 

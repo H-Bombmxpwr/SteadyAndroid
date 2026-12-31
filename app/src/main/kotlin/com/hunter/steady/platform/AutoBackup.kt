@@ -43,7 +43,7 @@ class AutoBackup(private val context: Context) {
             val tree = folder ?: return@withContext
             val problem = try { val pw = secrets.get(PASSWORD)
                 if (pw == null) "The backup password isn't on this phone. Choose the folder again to carry on." // never an unlocked one in its place
-                else { deliver(tree, "Steady $today.json", AndroidBackup.export(context, g, false, false, pw)); null }
+                else { deliver(tree, "Steady $today.json", AndroidBackup.export(context, g, false, false, pw, (context.applicationContext as com.hunter.steady.SteadyApp).container.social.forBackup())); null }
             } catch (e: CancellationException) { throw e } catch (e: SecurityException) { "Steady can't open the backup folder any more. Choose it again." } catch (e: Exception) { "The last backup didn't finish. ${e.message ?: ""}".trim() }
             prefs.edit().apply { if (problem == null) { putLong("last", System.currentTimeMillis()); remove("problem") } else putString("problem", problem) }.apply()
         } } finally { running.unlock() }

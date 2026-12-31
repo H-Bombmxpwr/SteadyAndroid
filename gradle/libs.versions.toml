@@ -24,6 +24,8 @@ media3 = "1.11.1"
 materialIcons = "1.7.8"
 junit = "4.13.2"
 bouncycastle = "1.87"
+firebaseMessaging = "26.0.3"
+zxing = "3.6.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -65,6 +67,8 @@ media3-transformer = { module = "androidx.media3:media3-transformer", version.re
 media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
 media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hunter.steady.domain.*
+import com.hunter.steady.friends.logFor
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.Overlay
 import com.hunter.steady.ui.components.*
@@ -217,6 +218,8 @@ private fun SessionRow(vm: AppViewModel, g: SteadyGraph, b: MealPlanEngine.Sessi
     val booked = plan.bookedSessions(date).firstOrNull { it.skipKey == s.skipKey } ?: s
     fun start() = open(Overlay.LogWorkout(date, day?.workouts?.firstOrNull { w -> w.scheduledKey == s.skipKey || (s.completed && w.name.equals(s.name, true)) }?.id, s.name))
     if (moving) MoveSessionDialog(vm, date, booked) { moving = false }
+    var feeling by remember { mutableStateOf(false) }; val done = if (s.fromCoach && s.completed) day?.logFor(s, vm.tc) else null; val coach = s.sourceName ?: "your coach"
+    if (feeling && done != null) EffortDialog(coach, done.effort, done.effortNote, { feeling = false }) { n, words -> vm.mutatePlan { p, _ -> p.dayLog(date)?.workouts?.firstOrNull { it.id == done.id }?.let { it.effort = n; it.effortNote = words } } }
     Column(Modifier.fillMaxWidth().panel(Tints.workout, 14.dp).clickable(onClickLabel = "Open the workout") { start() }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -230,6 +233,7 @@ private fun SessionRow(vm: AppViewModel, g: SteadyGraph, b: MealPlanEngine.Sessi
                 DropdownMenu(menu, { menu = false }) {
                     @Composable fun act(label: String, danger: Boolean = false, run: () -> Unit) = DropdownMenuItem({ Text(label, color = if (danger) Tints.danger else Color.Unspecified) }, onClick = { menu = false; run() })
                     act(if (s.completed) "Edit the log" else "Log it in full") { start() }
+                    if (done != null) act(if (done.effort == null) "Say how it felt" else "Change how it felt") { feeling = true }
                     if (s.canBeSkipped && !s.completed) act(if (b.isSkipped) "Unskip" else "Skip today") { vm.mutatePlan { p, _ -> p.ensureDay(date).setWorkoutSkipped(s.skipKey, !b.isSkipped) } }
                     if (plan.canMove(booked)) act("Move to another day") { moving = true }
                     if (day?.movedTime(DayLog.moveKey(s.skipKey)) != null) act("Usual time") { vm.mutatePlan { p, _ -> p.ensureDay(date).setMovedTime(DayLog.moveKey(s.skipKey), null) } }
@@ -239,6 +243,7 @@ private fun SessionRow(vm: AppViewModel, g: SteadyGraph, b: MealPlanEngine.Sessi
                 } }
         }
         if (!b.isSkipped && fueling) { b.duringLine?.let { Text(it, style = MaterialTheme.typography.bodySmall) }; Dim(b.hydrationLine) }
+        if (s.fromCoach) Text("From $coach" + if (done == null) "" else done.effort?.let { ", felt $it out of 10" } ?: ". Tap to say how it felt.", Modifier.then(if (done != null) Modifier.clickable { feeling = true } else Modifier), color = look.accent, style = MaterialTheme.typography.bodySmall)
         s.rescheduledFrom?.let { Dim("Planned for ${ClockText.format(it)}") }
         s.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = look.textDim, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
         if (g.profile!!.mode == AppMode.ATHLETE && !b.isSkipped) FuelButton(vm, plan, day, s, b.fuel.duringCarbs, date, fuel)

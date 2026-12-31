@@ -103,7 +103,8 @@ fun DashboardScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit) {
             Box(Modifier.weight(1f)) { TextButton(onClick = { open(Overlay.Day(today)) }) { Icon(Icons.Default.EditNote, null, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Today", fontWeight = FontWeight.SemiBold) } }
             AnimatedContent(slim && plan.tracks(DailyGoal.CALORIES), label = "pill") { if (it) CaloriesLeftPill(day.totalCalories, t.calories) else StreakPill(streak) }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                IconButton(onClick = { open(Overlay.Friends) }) { Icon(SteadyIcons.get("friends"), "Friends") }
+                val waiting = friendsWaiting(vm)
+                IconButton(onClick = { open(Overlay.Friends()) }) { BadgedBox({ if (waiting > 0) Badge { Text("$waiting") } }) { Icon(SteadyIcons.get("friends"), if (waiting > 0) "Friends, $waiting new" else "Friends") } }
                 IconButton(onClick = { open(Overlay.Settings()) }) { Icon(Icons.Default.Settings, "Settings") }
             }
         }
@@ -124,6 +125,7 @@ fun DashboardScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit) {
             item("key") { KeySetupCard(vm) }
             item("quick") { QuickLogRow(vm, plan, { weighing = true }, open) }
             item("next") { UpNextRow(vm, g, open) }
+            item("friends") { FriendsCard(vm, open) }
             layout.arranged(cards).filter { layout.shows(it) }.forEach { card -> item(card.raw) { when (card) {
                 DashCard.TODAY -> TodayCard(plan, day, t, open)
                 DashCard.TRAINING -> TodaysTrainingCard(vm, g, today, open)

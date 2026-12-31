@@ -21,6 +21,7 @@ import javax.crypto.spec.SecretKeySpec
  * Steady Android backup, format "steady-android" v1 (spec §10.3).
  * - Every Room table as rows (stable ids, ISO days, epoch-millis instants, raw enum strings).
  * - Manifest counts + SHA-256 over the canonical rows JSON; verified before anything is written.
+ * - The Friends key goes only into a file with a password.
  * - Excluded always: API keys, PIN, Keystore material, auth tokens, processed-op ledger.
  * - Cycle log excluded unless the user explicitly opts in at export. Photos only when chosen.
  * - Optional password: AES-256-GCM with a PBKDF2-HMAC-SHA256 key (lost password = unreadable, by design).
@@ -30,10 +31,11 @@ object AndroidBackup {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     @Serializable data class Manifest(val counts: Map<String, Int>, val sha256: String, val includesCycle: Boolean, val includesPhotos: Boolean)
-    @Serializable data class Archive(val format: String, val version: Int, val exportedAt: Long, val zone: String, val manifest: Manifest, val rows: Rows, val photos: Map<String, String> = emptyMap())
+    @Serializable data class Archive(val format: String, val version: Int, val exportedAt: Long, val zone: String, val manifest: Manifest, val rows: Rows, val photos: Map<String, String> = emptyMap(),
+                                     /** Who this person is to their friends. Only ever in a file with a password. */ val friends: String? = null)
     @Serializable data class Sealed(val format: String, val version: Int, val encrypted: Boolean, val salt: String, val iv: String, val data: String)
 
-    fun export(ctx: Context, g: SteadyGraph, includeCycle: Boolean, includePhotos: Boolean, password: String?): ByteArray {
+    fun export(ctx: Context, g: SteadyGraph, includeCycle: Boolean, includePhotos: Boolean, password: String?, friends: String? = null): ByteArray {
         var rows = GraphMapper.toRows(g) { 0L }
         rows = Rows(rows.profiles, rows.plans, rows.days, rows.workouts, rows.foods, if (includePhotos) rows.photos else emptyList(), rows.presets,
             rows.presetExercises, rows.sets, rows.schedule, rows.supplements, rows.measurements, rows.labs, rows.savedMeals, rows.savedMealItems,
@@ -43,7 +45,7 @@ object AndroidBackup {
         val store = PhotoStore(ctx)
         val photos = if (includePhotos) rows.photos.associate { it.filename to Base64.getEncoder().encodeToString(store.file(it.filename).takeIf { f -> f.exists() }?.readBytes() ?: ByteArray(0)) } else emptyMap()
         val manifest = Manifest(counts(rows), sha(rowsJson), includeCycle, includePhotos)
-        val archive = json.encodeToString(Archive.serializer(), Archive(FORMAT, VERSION, System.currentTimeMillis(), java.time.ZoneId.systemDefault().id, manifest, rows, photos)).toByteArray()
+        val archive = json.encodeToString(Archive.serializer(), Archive(FORMAT, VERSION, System.currentTimeMillis(), java.time.ZoneId.systemDefault().id, manifest, rows, photos, friends.takeUnless { password.isNullOrEmpty() })).toByteArray()
         if (password.isNullOrEmpty()) return archive
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }; val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(password, salt), GCMParameterSpec(128, iv)) }

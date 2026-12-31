@@ -55,6 +55,16 @@ android {
             ?: (project.findProperty("steady.fdcKey") as String?)?.takeIf { it.isNotBlank() }
             ?: localProps.getProperty("steady.fdcKey").orEmpty()
         buildConfigField("String", "FDC_API_KEY", "\"$fdcKey\"")
+        // Friends (docs/friends.md). -Psteady.friendsServer=http://10.0.2.2:8099 tries a debug build against a server on this computer.
+        buildConfigField("String", "FRIENDS_SERVER", "\"${providers.gradleProperty("steady.friendsServer").orElse("https://steady.hxr.life").get()}\"")
+        // Wakes the phone when a friend writes. From Firebase's google-services.json: the gitignored app/google-services.json,
+        // or its contents in the GOOGLE_SERVICES_JSON env var (CI). Without it Friends works, and checks every 15 minutes.
+        val firebase = (providers.environmentVariable("GOOGLE_SERVICES_JSON").orNull?.takeIf { it.isNotBlank() } ?: file("google-services.json").takeIf { it.exists() }?.readText())
+            ?.let { groovy.json.JsonSlurper().parseText(it) as Map<*, *> }
+        val project = firebase?.get("project_info") as Map<*, *>?
+        val client = (firebase?.get("client") as List<*>?)?.map { it as Map<*, *> }?.first { ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>)["package_name"] == "com.hunter.steady.android" }
+        mapOf("PROJECT" to project?.get("project_id"), "SENDER" to project?.get("project_number"), "APP" to (client?.get("client_info") as Map<*, *>?)?.get("mobilesdk_app_id"),
+            "KEY" to ((client?.get("api_key") as List<*>?)?.first() as Map<*, *>?)?.get("current_key")).forEach { (name, value) -> buildConfigField("String", "FIREBASE_$name", "\"${value ?: ""}\"") }
     }
 
     signingConfigs {
@@ -133,6 +143,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.firebase.messaging)
+    implementation(libs.zxing)
     implementation(libs.media3.transformer)
     implementation(libs.media3.common)
     implementation(libs.media3.effect)

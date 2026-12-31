@@ -50,6 +50,11 @@ data class Milestone(
             }
         }
 
+        /** One a friend has, from its ID. Null when it isn't one this version knows. */
+        fun badge(id: String): Milestone? { val m = Regex("([a-z]+)(\\d+)").matchEntire(id) ?: return null; val step = m.groupValues[2].toIntOrNull() ?: return null
+            val fam = families.firstOrNull { it.name == m.groupValues[1] && step in it.steps } ?: return null
+            return Milestone(id, fam.name, fam.label(step), fam.group, true, 1.0, "${f(step)} of ${f(step)}") }
+
         /** For a short row: the best badge of each family, then the closest ones still to earn. */
         fun highlights(all: List<Milestone>): List<Milestone> {
             val best = linkedMapOf<String, Milestone>()

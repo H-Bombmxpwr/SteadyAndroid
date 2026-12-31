@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +31,7 @@ import com.hunter.steady.platform.TrainingFeed
 import com.hunter.steady.ui.AppViewModel
 import com.hunter.steady.ui.Overlay
 import com.hunter.steady.ui.components.*
+import com.hunter.steady.ui.theme.LocalSteady
 import com.hunter.steady.ui.theme.Tints
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -60,7 +62,7 @@ fun WorkoutsScreen(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit) {
 @Composable
 private fun Library(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit, edit: (String) -> Unit, create: () -> Unit) {
     val plan = g.plan!!
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }; val friends by vm.social.state.collectAsState()
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { open(Overlay.LogWorkout(vm.today)) }, Modifier.weight(1f)) { Text("Log a workout") }
@@ -69,7 +71,8 @@ private fun Library(vm: AppViewModel, g: SteadyGraph, open: (Overlay) -> Unit, e
         val presets = plan.presets.filter { query.isBlank() || it.name.contains(query, true) }.sortedBy { it.name.lowercase() }
         items(presets, key = { it.id }) { p ->
             SteadyCard(onClick = { if (!p.isRestDay) edit(p.id) }) {
-                Text(p.name, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) { Text(p.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    if (!p.isRestDay && friends.on && friends.friends.isNotEmpty()) IconButton(onClick = { open(Overlay.Friends("send/${p.id}")) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.Send, "Send ${p.name} to a friend", Modifier.size(18.dp), tint = LocalSteady.current.accent) } }
                 Dim("${p.category.label} · ${p.defaultMinutes} min · ${p.exercises.size} exercises · ${if (p.isImported) "from your calendar" else "built ${p.createdAt.atZone(vm.tc.zone).toLocalDate().format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"}")
                 p.orderedExercises.take(4).forEach { ex ->
                     val s = Progression.suggest(ex, plan, vm.exercises)

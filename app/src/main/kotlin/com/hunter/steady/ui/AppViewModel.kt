@@ -29,6 +29,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<LoadState> = repo.state
     val settings: StateFlow<AppSettings> = settingsStore.flow.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val lock get() = c.lock
+    val social get() = c.social
     val messages = c.messages
     val undo = UndoCenter()
     val gemini by lazy { com.hunter.steady.platform.Gemini(getApplication()) { settings.value } }

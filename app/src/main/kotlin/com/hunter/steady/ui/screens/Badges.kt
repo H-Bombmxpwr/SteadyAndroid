@@ -54,7 +54,7 @@ fun badges(vm: AppViewModel, g: SteadyGraph): List<Milestone> {
     return remember(g, s.badges, s.units) { vm.book(g)?.let { Milestone.all(Milestone.counts(g, it, vm.tc), BadgeBook.read(s.badges).earned) }.orEmpty() }
 }
 
-private fun look(m: Milestone): Pair<String, Color> = when (m.family) {
+fun badgeLook(m: Milestone): Pair<String, Color> = when (m.family) {
     "streak" -> "flame" to Tints.food; "tracked" -> "calendar" to Tints.sleep; "workouts" -> "run" to Tints.workout; "miles", "km" -> "ride" to Tints.workout
     "lifted", "liftedkg" -> "lifting" to Tints.workout; "records" -> "trophy" to Tints.warn; "perfect" -> "target" to Tints.food; "protein" -> "fuel" to Tints.supplement
     "water" -> "water" to Tints.water; "photos" -> "camera" to Tints.photo; "foods" -> "food" to Tints.food; "recipes" -> "recipe" to Tints.photo
@@ -62,8 +62,8 @@ private fun look(m: Milestone): Pair<String, Color> = when (m.family) {
 }
 
 @Composable
-private fun Medal(m: Milestone, modifier: Modifier = Modifier) {
-    val (icon, tint) = look(m); val s = LocalSteady.current
+fun Medal(m: Milestone, modifier: Modifier = Modifier) {
+    val (icon, tint) = badgeLook(m); val s = LocalSteady.current
     Column(modifier.width(84.dp).semantics(mergeDescendants = true) { contentDescription = "${m.label}, ${if (m.earned) "earned" else m.soFar}" }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.size(48.dp).drawBehind {
             if (m.earned) drawCircle(Brush.linearGradient(listOf(lerp(tint, Color.White, .3f), tint)))
@@ -116,10 +116,10 @@ fun BadgeWatch(vm: AppViewModel, g: SteadyGraph, modifier: Modifier = Modifier) 
         val book = BadgeBook.read(vm.settingsStore.current().badges); val now = all.filter { it.earned }.map { it.id }.toSet(); val fresh = now - book.earned
         if (fresh.isEmpty() && book.started) return@LaunchedEffect
         vm.updateSettings { it.copy(badges = BadgeBook.write(BadgeBook(BadgeBook.read(it.badges).earned + now, true))) }
-        if (book.started) showing = all.last { it.id in fresh }
+        if (book.started) { showing = all.last { it.id in fresh }; vm.social.earned(all.filter { it.id in fresh && Shareable.ok(it) }.map { it.id }, vm.today) }
     }
     LaunchedEffect(showing) { if (showing != null) { fall.snapTo(0f); fall.animateTo(1f, tween(2100, easing = LinearEasing)); delay(1200); showing = null } }
-    val m = showing ?: return; val (icon, tint) = look(m); val look = LocalSteady.current
+    val m = showing ?: return; val (icon, tint) = badgeLook(m); val look = LocalSteady.current
     val still = android.provider.Settings.Global.getFloat(androidx.compose.ui.platform.LocalContext.current.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     Box(modifier.fillMaxSize()) {
         if (!still) Canvas(Modifier.fillMaxSize()) {

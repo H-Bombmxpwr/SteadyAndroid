@@ -88,15 +88,15 @@ fun BarcodePath(vm: AppViewModel, g: SteadyGraph, onEnter: (code: String, camera
  */
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable
-private fun CameraScanner(onCode: (String) -> Unit, onError: (String) -> Unit) {
+fun CameraScanner(onCode: (String) -> Unit, onError: (String) -> Unit, qr: Boolean = false) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val latestOnCode by rememberUpdatedState(onCode)
     val latestOnError by rememberUpdatedState(onError)
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {
-        BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8,
-            Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E).build())
+        BarcodeScanning.getClient(BarcodeScannerOptions.Builder().run { if (qr) setBarcodeFormats(Barcode.FORMAT_QR_CODE) else setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8,
+            Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E) }.build())
     }
     val active = remember { AtomicBoolean(true) }
     val provider = remember { mutableStateOf<ProcessCameraProvider?>(null) }
@@ -127,7 +127,7 @@ private fun CameraScanner(onCode: (String) -> Unit, onError: (String) -> Unit) {
             try {
                 scanner.process(image).addOnSuccessListener { codes -> // main thread
                     if (!active.get()) return@addOnSuccessListener
-                    val inside = codes.firstOrNull { b -> b.boundingBox?.let { it.centerX() in rx0..rx1 && it.centerY() in ry0..ry1 } == true }
+                    val inside = codes.firstOrNull { b -> qr || b.boundingBox?.let { it.centerX() in rx0..rx1 && it.centerY() in ry0..ry1 } == true }
                     val v = inside?.rawValue
                     val now = System.currentTimeMillis()
                     if (v != null && (v != last.value || now - last.at > 3000)) { last.value = v; last.at = now; latestOnCode(v) }

@@ -92,7 +92,7 @@ fun buildReport(g: SteadyGraph, applied: Map<String, Int>, shares: CoachShares, 
 }
 
 /** A finished session takes its log's time and length, so those find it when nothing links them outright. */
-private fun DayLog.logFor(s: TrainingSession, tc: TimeContext) = workouts.firstOrNull { it.scheduledKey == s.skipKey }
+fun DayLog.logFor(s: TrainingSession, tc: TimeContext) = workouts.firstOrNull { it.scheduledKey == s.skipKey }
     ?: workouts.filter { it.scheduledKey == null && it.minutesOfDay(tc.zone) == s.startMinutes && (it.minutes == s.minutes || it.minutes == 0) }.let { all -> all.firstOrNull { it.name.equals(s.name, true) } ?: all.firstOrNull() }
 private fun resultOf(l: WorkoutLog) = TrainingReport.Result(l.minutes, l.recordedMiles, l.sets.sortedWith(compareBy({ it.exerciseName }, { it.setIndex })).map { TrainingReport.Lift(it.exerciseName, it.reps, it.weightLbs) }, l.effort, l.effortNote)
 

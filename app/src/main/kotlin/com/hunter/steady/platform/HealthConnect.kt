@@ -60,6 +60,14 @@ class HealthConnect(private val context: Context) {
         return Snapshot(weights, sessions, sleep, steps, readPermissions - g)
     }
 
+    /** Steps by "yyyy-MM-dd", each day counted once however many devices were worn. */
+    suspend fun stepsByDay(days: Long, tc: TimeContext): Map<String, Int> {
+        if (HealthPermission.getReadPermission(StepsRecord::class) !in granted()) return emptyMap()
+        val today = tc.today()
+        return client.aggregateGroupByPeriod(androidx.health.connect.client.request.AggregateGroupByPeriodRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(today.minusDays(days - 1).atStartOfDay(), today.plusDays(1).atStartOfDay()), java.time.Period.ofDays(1)))
+            .mapNotNull { g -> g.result[StepsRecord.COUNT_TOTAL]?.let { g.startTime.toLocalDate().toString() to it.toInt() } }.toMap()
+    }
+
     /** Each stretch asleep or awake, or nothing when sleep isn't allowed. */
     suspend fun sleep(days: Long, tc: TimeContext): List<HealthImport.SleepInterval> {
         if (HealthPermission.getReadPermission(SleepSessionRecord::class) !in granted()) return emptyList()
