@@ -660,6 +660,7 @@ class Friends(origin: String, private val store: FriendsStore, private val platf
     // MARK: From Hunter
 
     suspend fun announcements(): List<Announcement> = json.decodeFromJsonElement(ListSerializer(Announcement.serializer()), json.parseToJsonElement(wire.ask("GET", "/v1/announcements", device())).jsonObject.getValue("announcements"))
+        .filter { it.platform == null || it.platform == "android" }
     suspend fun feedback(): List<FeedbackLine> = json.decodeFromJsonElement(ListSerializer(FeedbackLine.serializer()), json.parseToJsonElement(wire.ask("GET", "/v1/feedback", device())).jsonObject.getValue("feedback"))
     suspend fun giveFeedback(text: String, app: String) { wire.ask("POST", "/v1/feedback", device(), buildJsonObject { put("text", text); put("app", app) }) }
     fun noticeRead() = change { it.copy(notice = null) }
