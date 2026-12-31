@@ -513,6 +513,7 @@ class Friends(origin: String, private val store: FriendsStore, private val platf
             name.startsWith("challenge-") -> among(read(Challenge.serializer())?.participantIDs)
             name.startsWith("offer-") -> among(read(FriendOffer.serializer())?.to)
             name.startsWith("reply-") -> { val about = read(FriendReply.serializer())?.about ?: return null
+                Coaching.offeredBy(about)?.let { return among(listOf(it)) }
                 among(s.records("offer-", FriendOffer.serializer()).firstOrNull { it.second.id == about }?.second?.let { it.to + it.fromID } ?: s.records("challenge-", Challenge.serializer()).firstOrNull { it.second.id == about }?.second?.let { it.participantIDs + it.creatorID }) }
             name.startsWith("r-") -> { val m = read(ReactionRecord.serializer())?.on?.let { s.items[it] } ?: return null
                 if (m.group != null) s.group(m.group)?.let { g -> Audience(g.members - s.me!!, m.group) } else among(listOf(if (m.owner == s.me) m.to!! else m.owner)) }

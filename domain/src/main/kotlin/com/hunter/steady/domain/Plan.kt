@@ -149,9 +149,9 @@ class Plan(
     fun bookedSessions(date: LocalDate): List<TrainingSession> = bookedSessions(date, dayLog(date))
 
     fun bookedSessions(date: LocalDate, log: DayLog?): List<TrainingSession> {
-        val dated = plannedWorkouts(date)
-        val booked = if (dated.isEmpty()) scheduledWorkouts(date).filter { !it.isRest }.map { TrainingSession.of(it) }
-            else withoutTwins(dated.filter { !it.isRest }).map { TrainingSession.of(it) }
+        val (joining, own) = plannedWorkouts(date).partition { it.joinsDay }
+        val booked = (if (own.isEmpty()) scheduledWorkouts(date).filter { !it.isRest }.map { TrainingSession.of(it) }
+            else withoutTwins(own.filter { !it.isRest }).map { TrainingSession.of(it) }) + joining.filter { !it.isRest }.map { TrainingSession.of(it) }
         // Dragged to another time, for this day.
         if (log == null || log.movedTimesRaw.isEmpty()) return booked
         return booked.map { s ->
@@ -266,7 +266,7 @@ class Plan(
 
     fun isRestDay(date: LocalDate, zone: ZoneId): Boolean {
         if (sessions(date, zone).isNotEmpty()) return false
-        val dated = plannedWorkouts(date)
+        val dated = plannedWorkouts(date).filter { !it.joinsDay }
         if (dated.isNotEmpty()) return dated.any { it.isRest }
         return scheduledWorkouts(date).any { it.isRest }
     }
@@ -281,8 +281,8 @@ class Plan(
         val now = tc.now()
         if (scope == ScheduleShift.FOREVER) {
             schedule.forEach { it.weekday = it.weekday % 7 + 1 }
-            plannedWorkouts.filter { it.date >= start }.forEach { it.change(it.facts.copy(date = it.date.plusDays(1))) }
-            if (plannedWorkouts(start).isEmpty()) addRest(start, now)
+            plannedWorkouts.filter { it.date >= start && !it.isFromFriend }.forEach { it.change(it.facts.copy(date = it.date.plusDays(1))) }
+            if (plannedWorkouts(start).all { it.joinsDay }) addRest(start, now)
             return
         }
         val end = if (scope == ScheduleShift.DAY) start else {
@@ -292,7 +292,7 @@ class Plan(
         val afterEnd = end.plusDays(1)
         val dates = generateSequence(start) { it.plusDays(1) }.takeWhile { it <= afterEnd }.toList()
         val original = dates.associateWith { d ->
-            sessions(d, tc.zone).filter { it.origin != TrainingSession.Origin.TRAINING_PEAKS }.map { Moving(it.name, it.minutes, it.hour, it.minute, it.category, it.intensity, it.details, it.tss, it.distanceMiles) }
+            sessions(d, tc.zone).filter { it.origin != TrainingSession.Origin.TRAINING_PEAKS && !it.withFriend && !it.fromCoach }.map { Moving(it.name, it.minutes, it.hour, it.minute, it.category, it.intensity, it.details, it.tss, it.distanceMiles) }
         }
         fun inWindow(d: LocalDate) = d >= start && d <= end
         // A calendar's sessions move themselves, or the next sync would bring the originals back beside the copies.
@@ -300,14 +300,16 @@ class Plan(
             p.isImported && !p.isRest && inWindow(p.date) && allSessions(p.date, tc.zone).any { it.skipKey == p.externalID && !it.completed } &&
                 dayLog(p.date)?.isWorkoutSkipped(p.externalID ?: "") != true
         }.forEach { it.change(it.facts.copy(date = it.date.plusDays(1))) }
+        // A coach's sessions move themselves, so the coach still knows them.
+        plannedWorkouts.filter { it.isFromCoach && inWindow(it.date) }.forEach { it.date = it.date.plusDays(1) }
         for (day in dates) {
             val previous = day.minusDays(1)
             val arriving = if (inWindow(previous)) original[previous] ?: emptyList() else emptyList()
             val staying = if (inWindow(day)) emptyList() else original[day] ?: emptyList()
             val next = arriving + staying
-            val old = plannedWorkouts(day).filter { !(it.isImported && !it.isRest) }.map { it.id }.toSet()
+            val old = plannedWorkouts(day).filter { !it.joinsDay && !(it.isImported && !it.isRest) }.map { it.id }.toSet()
             plannedWorkouts.removeAll { it.id in old }
-            if (next.isEmpty()) { if (plannedWorkouts(day).isEmpty()) addRest(day, now) }
+            if (next.isEmpty()) { if (plannedWorkouts(day).all { it.joinsDay }) addRest(day, now) }
             else next.forEach { m ->
                 plannedWorkouts.add(PlannedWorkout(date = day, name = m.name, minutes = m.minutes, hour = m.hour, minute = m.minute,
                     category = m.category, intensity = m.intensity, details = m.details, tss = m.tss, distanceMiles = m.distanceMiles, createdAt = now))
@@ -420,6 +422,10 @@ data class TrainingSession(
     val isEdited: Boolean = false,
     /** The day the calendar has since moved it to, when that isn't this one. */
     val calendarHas: LocalDate? = null,
+    /** Agreed with a friend, so it doesn't move when the plan is pushed back. */
+    val withFriend: Boolean = false,
+    /** Put there by the person's coach on Steady. */
+    val fromCoach: Boolean = false,
 ) {
     enum class Origin { SCHEDULE, PLANNED, TRAINING_PEAKS, LOGGED }
 
@@ -482,12 +488,12 @@ data class TrainingSession(
             origin = if (p.isImported) Origin.TRAINING_PEAKS else Origin.PLANNED, completed = p.completedAt != null,
             skipKey = p.externalID ?: skipKey(p.name, p.hour, p.minute, p.minutes),
             sourceName = when {
-                !p.isImported -> null
+                !p.isImported -> p.coachName
                 p.source.startsWith("calendar:") -> p.source.removePrefix("calendar:")
                 p.source == "intervals" -> "Intervals.icu"
                 else -> "TrainingPeaks"
             },
-            lengthUnknown = p.lengthUnknown, isEdited = edits != null, calendarHas = edits?.takeIf { it.movedThere }?.calendar?.date) }
+            lengthUnknown = p.lengthUnknown, isEdited = edits != null, calendarHas = edits?.takeIf { it.movedThere }?.calendar?.date, withFriend = p.isFromFriend, fromCoach = p.isFromCoach) }
 
         /** Pair logged workouts with planned sessions: explicit link → same name → same kind, nearest. */
         fun reconciled(planned: List<TrainingSession>, logs: List<WorkoutLog>, zone: ZoneId): Pair<List<TrainingSession>, List<WorkoutLog>> {
@@ -513,7 +519,7 @@ data class TrainingSession(
                 when {
                     l.scheduledKey != null -> false
                     // A watch records the dog walk too. It shouldn't tick off the coach's long run just because both are cardio.
-                    l.healthKitID != null && s.origin == Origin.TRAINING_PEAKS -> s.isAnswered(l.name, l.category, l.minutes)
+                    l.healthKitID != null && (s.origin == Origin.TRAINING_PEAKS || s.fromCoach) -> s.isAnswered(l.name, l.category, l.minutes)
                     else -> l.category == s.category
                 }
             }

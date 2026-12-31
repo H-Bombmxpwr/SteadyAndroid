@@ -9,15 +9,18 @@ import java.time.LocalDate
  * written out beside it, or adding a run would quietly take the gym off that day.
  */
 fun Plan.writeOutWeekly(date: LocalDate, tc: TimeContext) {
-    if (plannedWorkouts(date).isNotEmpty()) return
+    if (hasOwnPlan(date)) return
     scheduledWorkouts(date).filter { !it.isRest }.forEach { e ->
         plannedWorkouts.add(PlannedWorkout(date = date, name = e.name, minutes = e.minutes, hour = e.hour, minute = e.minute,
             category = e.category, intensity = e.intensity, createdAt = tc.now()))
     }
 }
 
-/** Done is done. */
-fun Plan.canMove(s: TrainingSession) = !s.completed && s.origin != TrainingSession.Origin.LOGGED
+/** Whether the date has sessions of its own, as opposed to ones a friend or coach added on top. */
+internal fun Plan.hasOwnPlan(date: LocalDate) = plannedWorkouts.any { it.date == date && !it.joinsDay }
+
+/** Done is done, and a session agreed with a friend is theirs too. */
+fun Plan.canMove(s: TrainingSession) = !s.completed && !s.withFriend && s.origin != TrainingSession.Origin.LOGGED
 
 /**
  * Move one session to another day. Weekly sessions move for that date only. One from a connected calendar keeps its link:
@@ -26,6 +29,7 @@ fun Plan.canMove(s: TrainingSession) = !s.completed && s.origin != TrainingSessi
 fun Plan.move(session: TrainingSession, from: LocalDate, to: LocalDate, tc: TimeContext): Boolean {
     if (from == to || to < tc.today() || !canMove(session)) return false
     val planned = stored(session, from, tc) ?: return false
+    if (planned.isFromCoach) { planned.date = to; return true }
     val new = planned.facts.copy(date = to, hour = session.hour, minute = session.minute)
     return edit(if (session.origin == TrainingSession.Origin.SCHEDULE) TrainingSession.of(planned) else session, from, new, tc)
 }
@@ -34,7 +38,7 @@ fun Plan.move(session: TrainingSession, from: LocalDate, to: LocalDate, tc: Time
 fun Plan.addSession(name: String, minutes: Int, hour: Int, minute: Int, category: WorkoutCategory, intensity: WorkoutIntensity,
                     on: LocalDate, weekly: Boolean, tc: TimeContext) {
     // The date's own plan would hide the weekly slot on that date.
-    val alsoToday = weekly && plannedWorkouts(on).isNotEmpty()
+    val alsoToday = weekly && hasOwnPlan(on)
     if (weekly) schedule.add(WorkoutScheduleEntry(weekday = on.swiftWeekday, name = name, minutes = minutes, hour = hour, minute = minute, category = category, intensity = intensity))
     if (weekly && !alsoToday) return
     writeOutWeekly(on, tc)

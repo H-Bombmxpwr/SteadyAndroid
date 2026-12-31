@@ -129,7 +129,7 @@ object DayKey {
     @Serializable data class PlannedMeal(val day: String, val meal: String, val name: String)
     @Serializable data class EatenFood(val name: String, val meal: String? = null, val calories: Int, val protein: Int)
     @Serializable data class EatenDay(val day: String, val calories: Int, val protein: Int, val carbs: Double, val fat: Double, val goalCalories: Int, val goalProtein: Int, val foods: List<EatenFood>)
-    companion object { const val DAYS_BACK = 28L; const val DAYS_AHEAD = 42L }
+    companion object { const val DAYS_BACK = 28L; const val DAYS_AHEAD = 42L; const val FOOD_BACK = 14L; const val FOOD_AHEAD = 14L }
 }
 
 /** Kept for my own devices only: invites still out, and friends' keys I've checked. */

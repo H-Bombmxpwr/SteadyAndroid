@@ -44,7 +44,7 @@ fun Plan.milesRun(from: LocalDate, through: LocalDate, pace: Double): Double =
 
 /** Runs ahead that a calendar put there. */
 fun Plan.runsFromOthers(today: LocalDate, until: LocalDate = LocalDate.MAX): List<PlannedWorkout> =
-    plannedWorkouts.filter { it.isImported && it.date in today..until && Sport.RUN in Sport.named(it.name) }.sortedBy { it.date }
+    plannedWorkouts.filter { (it.isImported || it.isFromCoach) && it.date in today..until && Sport.RUN in Sport.named(it.name) }.sortedBy { it.date }
 
 // MARK: Setting it
 
@@ -96,7 +96,7 @@ fun Plan.clearRaceRuns(tc: TimeContext): Int {
     val goal = raceGoal?.takeIf { it.broughtAlong.isNotEmpty() } ?: return runs.size
     // The weekly sessions written out beside them go back to being weekly, on days where that's all there is.
     val mine = goal.broughtAlong.toSet()
-    val free = plannedWorkouts.filter { it.date >= today }.groupBy { it.date }.values.filter { day ->
+    val free = plannedWorkouts.filter { it.date >= today && !it.joinsDay }.groupBy { it.date }.values.filter { day ->
         day.all { it.source == "manual" && it.completedAt == null && it.fingerprint in mine } && dayLog(day[0].date)?.workouts.isNullOrEmpty()
     }
     // A lift that moved and is staying where it went keeps its old day clear, or it would be on both.
@@ -145,7 +145,7 @@ private fun Plan.writeRaceRuns(tc: TimeContext): Int {
 
 /** A dated session replaces the weekly schedule on its date, so the weekly ones are written out beside it. */
 private fun Plan.writeOut(date: LocalDate, tc: TimeContext, keep: (WorkoutScheduleEntry) -> Boolean): List<PlannedWorkout> {
-    if (plannedWorkouts(date).isNotEmpty()) return emptyList()
+    if (hasOwnPlan(date)) return emptyList()
     return scheduledWorkouts(date).filter { !it.isRest && keep(it) }.map { copyOf(it, date, tc) }.also { plannedWorkouts.addAll(it) }
 }
 
@@ -157,7 +157,7 @@ private fun copyOf(e: WorkoutScheduleEntry, date: LocalDate, tc: TimeContext) = 
 /** Weekly lifting on the day before a long run goes to the nearest day earlier that week without any. With none free it stays. */
 private fun Plan.keepLiftingOffTheEveOf(date: LocalDate, runDays: Set<LocalDate>, tc: TimeContext): List<PlannedWorkout> {
     val today = tc.today(); val eve = date.minusDays(1)
-    if (eve < today || plannedWorkouts(eve).isNotEmpty()) return emptyList()
+    if (eve < today || hasOwnPlan(eve)) return emptyList()
     val lifts = scheduledWorkouts(eve).filter { it.category == WorkoutCategory.STRENGTH && !it.isRest }
     if (lifts.isEmpty()) return emptyList()
     val free = (1L..3L).map { eve.minusDays(it) }.firstOrNull { d ->

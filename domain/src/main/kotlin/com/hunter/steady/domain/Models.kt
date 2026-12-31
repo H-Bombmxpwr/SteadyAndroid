@@ -562,7 +562,7 @@ class PlannedWorkout(
     var category: WorkoutCategory = WorkoutCategory.CARDIO,
     var intensity: WorkoutIntensity = WorkoutIntensity.MODERATE,
     var details: String? = null,
-    /** "trainingpeaks" | "intervals" | "calendar:<name>" | "manual" | "race" */
+    /** "trainingpeaks" | "intervals" | "calendar:<name>" | "manual" | "race" | "friends" | "coach:<name>" */
     var source: String = "manual",
     var externalID: String? = null,
     var tss: Double? = null,
@@ -577,9 +577,16 @@ class PlannedWorkout(
     var editsData: String? = null,
 ) {
     /** From a connected calendar: TrainingPeaks, Intervals.icu, or "calendar:<name>". */
-    val isImported get() = source != "manual" && source != RACE_SOURCE
+    val isImported get() = source != "manual" && source != RACE_SOURCE && !joinsDay
+    /** Agreed with a friend. */
+    val isFromFriend get() = source == FRIENDS_SOURCE
+    /** Put there by the person's coach on Steady. */
+    val isFromCoach get() = source.startsWith(COACH_PREFIX)
+    val coachName get() = if (isFromCoach) source.removePrefix(COACH_PREFIX) else null
+    /** On top of whatever else the day holds, rather than in place of it. */
+    val joinsDay get() = isFromFriend || isFromCoach
     val isRest get() = name == WorkoutPreset.REST_DAY_NAME
-    companion object { const val RACE_SOURCE = "race" }
+    companion object { const val RACE_SOURCE = "race"; const val FRIENDS_SOURCE = "friends"; const val COACH_PREFIX = "coach:" }
 }
 
 class SweatTest(

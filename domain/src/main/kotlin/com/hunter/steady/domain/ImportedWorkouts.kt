@@ -42,6 +42,14 @@ fun Plan.buildImportedWorkouts(today: LocalDate, now: Instant, db: ExerciseDatab
     presets.removeAll { it.isUneditedImport && workoutKey(it.name) !in wanted }
 }
 
+/** The workout a coach sent with a session, for opening it. One the person built or changed is left alone. */
+fun Plan.takeCoachWorkout(made: WorkoutPreset) {
+    val existing = preset(made.name)
+    if (existing != null) { if (!existing.isUneditedImport) return; presets.remove(existing) }
+    made.importFingerprint = made.fingerprint
+    presets.add(made)
+}
+
 val WorkoutPreset.isImported get() = importFingerprint != null
 val WorkoutPreset.isUneditedImport get() = importFingerprint != null && importFingerprint == fingerprint
 

@@ -102,7 +102,8 @@ fun Plan.peek(session: TrainingSession, on: LocalDate): PlannedWorkout? = planne
     if (session.origin == TrainingSession.Origin.SCHEDULE) s.skipKey == session.skipKey else s.id == session.id
 }
 
-fun Plan.canEdit(s: TrainingSession) = canMove(s)
+/** Set by a friend or a coach, it's theirs to change. */
+fun Plan.canEdit(s: TrainingSession) = canMove(s) && !s.fromCoach
 
 /** Change one workout, on one date. */
 fun Plan.edit(session: TrainingSession, on: LocalDate, to: WorkoutFacts, tc: TimeContext): Boolean {
@@ -135,7 +136,7 @@ fun Plan.useCalendarVersion(session: TrainingSession, on: LocalDate, tc: TimeCon
 
 /** With nothing dated left, the weekly schedule would fill the day again. */
 fun Plan.keepEmptied(date: LocalDate, tc: TimeContext) {
-    if (plannedWorkouts(date).isEmpty() && scheduledWorkouts(date).isNotEmpty()) addRest(date, tc.now())
+    if (!hasOwnPlan(date) && scheduledWorkouts(date).isNotEmpty()) addRest(date, tc.now())
 }
 
 /** The same workout from another connected calendar. It's hidden behind this one, and would come out if only this one changed. */
