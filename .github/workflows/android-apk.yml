@@ -79,14 +79,20 @@ jobs:
             exit 0
           fi
           apk="dist/${{ steps.package.outputs.name }}.apk"
-          curl --fail-with-body --silent --show-error --retry 3 --upload-file "$apk" \
+          status=$(curl --silent --show-error --retry 3 --output reply.json --write-out '%{http_code}' --upload-file "$apk" \
             -H "Authorization: Bearer $STEADY_BUILD_TOKEN" \
             -H 'Content-Type: application/x-steady-build' \
             -H "X-Version: 1.0.0-ci.${GITHUB_RUN_NUMBER}" \
             -H "X-Build: $((1000 + GITHUB_RUN_NUMBER))" \
             -H "X-Sha256: $(sha256sum "$apk" | cut -d' ' -f1)" \
             -H "X-Commit: $GITHUB_SHA" \
-            https://steady.hxr.life/v1/builds/android
+            https://steady.hxr.life/v1/builds/android)
+          case "$status" in
+            200) echo "The front page now has build $((1000 + GITHUB_RUN_NUMBER))." ;;
+            # Pushed twice in a row, and the newer one finished first.
+            409) echo "::notice::A newer build is already on the front page." ;;
+            *) cat reply.json; echo; echo "::error::steady.hxr.life answered $status."; exit 1 ;;
+          esac
       - name: Download instructions
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}

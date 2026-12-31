@@ -51,4 +51,4 @@ Erase the local journal in **Settings → Backup, import & erase**, or uninstall
 
 ## Changes and contact
 
-Updates to these practices will be reflected here with a revised date. Questions: [support@steady.hxr.life](mailto:support@steady.hxr.life).
+Updates to these practices will be reflected here with a revised date. Questions: [support@hxr.life](mailto:support@hxr.life).
