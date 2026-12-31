@@ -73,7 +73,7 @@ fun Social.hide(item: FeedItem) = update { it.copy(hidden = (it.hidden + item.id
 fun Social.offerCoaching(person: String) { engine.keepRecord(Coaching.plan(person), CoachPlan.serializer(), CoachPlan(person, Instant.now(), sessions = emptyList())); say(person, "Want me to coach you? I'd plan workouts on your calendar 🏋️", topic = "coach") }
 fun Social.passOnCoach(person: String) { Coaching(state.value).offerFrom(person)?.let { reply(it, false) } }
 suspend fun Social.agreeToCoach(person: String, shares: CoachShares, vmPlan: suspend ((Plan) -> Unit) -> Unit) {
-    val c = Coaching(state.value); if ((c.coach ?: c.formerCoach) != null && c.grant?.grantedTo != person) vmPlan { it.endCoaching(false, TimeContext()) }
+    val c = Coaching(state.value); if (c.grant?.grantedTo != person) vmPlan { it.endCoaching(false, TimeContext()) }
     update { it.copy(applied = emptyMap(), appliedFor = null, coachName = state.value.name(person)) }
     engine.keepRecord(Coaching.GRANT, CoachGrant.serializer(), CoachGrant(person, Instant.now(), shares = shares)); say(person, "You're my coach now 🤝", topic = "coach"); planAgain(); shareNow()
 }

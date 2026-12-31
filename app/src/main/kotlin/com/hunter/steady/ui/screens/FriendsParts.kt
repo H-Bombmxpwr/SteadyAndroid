@@ -175,6 +175,8 @@ fun rememberPhotoPicker(maxSide: Int = 1440, square: Boolean = false, onError: (
 
 fun ago(at: Instant): String = if (at > Instant.now().minusSeconds(60)) "Just now" else android.text.format.DateUtils.getRelativeTimeSpanString(at.toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
 fun dayWords(d: LocalDate): String { val today = LocalDate.now(); return when (d) { today -> "Today"; today.minusDays(1) -> "Yesterday"; today.plusDays(1) -> "Tomorrow"; else -> d.format(DateTimeFormatter.ofPattern(if (d.isAfter(today.minusMonths(6)) && d.isBefore(today.plusMonths(6))) "EEE, MMM d" else "MMM d, yyyy")) } }
+/** For the middle of a sentence. */
+fun dayInWords(d: LocalDate): String = dayWords(d).let { if (it == "Today" || it == "Tomorrow" || it == "Yesterday") it.lowercase() else it }
 fun Instant.localDay(): LocalDate = atZone(ZoneId.systemDefault()).toLocalDate()
 fun Instant.clock(): String = atZone(ZoneId.systemDefault()).let { ClockText.format(it.hour * 60 + it.minute) }
 
