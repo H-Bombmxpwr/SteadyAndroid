@@ -67,6 +67,26 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           compression-level: 0
+      # Front page of steady.hxr.life. The server keeps only the newest build, so
+      # a push to main replaces what people download there.
+      - name: Put it on steady.hxr.life
+        if: github.ref == 'refs/heads/main'
+        env:
+          STEADY_BUILD_TOKEN: ${{ secrets.STEADY_BUILD_TOKEN }}
+        run: |
+          if [[ -z "$STEADY_BUILD_TOKEN" ]]; then
+            echo "::notice::STEADY_BUILD_TOKEN isn't set, so this build stays on GitHub only. See docs/ci-builds.md."
+            exit 0
+          fi
+          apk="dist/${{ steps.package.outputs.name }}.apk"
+          curl --fail-with-body --silent --show-error --retry 3 --upload-file "$apk" \
+            -H "Authorization: Bearer $STEADY_BUILD_TOKEN" \
+            -H 'Content-Type: application/x-steady-build' \
+            -H "X-Version: 1.0.0-ci.${GITHUB_RUN_NUMBER}" \
+            -H "X-Build: $((1000 + GITHUB_RUN_NUMBER))" \
+            -H "X-Sha256: $(sha256sum "$apk" | cut -d' ' -f1)" \
+            -H "X-Commit: $GITHUB_SHA" \
+            https://steady.hxr.life/v1/builds/android
       - name: Download instructions
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}

@@ -26,6 +26,12 @@ shasum -a 256 -c Steady-Android-RUN-SHA.apk.sha256
 
 On Linux use `sha256sum -c` instead.
 
+## The newest build on steady.hxr.life
+
+A push to `main` also puts its APK on the front page of [steady.hxr.life](https://steady.hxr.life), where anyone can download it without a GitHub account. The site keeps only the newest one, so keep unfinished work on another branch: those build here but aren't uploaded.
+
+It needs a repository secret named `STEADY_BUILD_TOKEN`, with the same value as `BUILD_TOKEN` on the server. Without it, builds stay on GitHub only.
+
 ## One-time signing setup
 
 The existing `keystore/steady-release.jks` and `keystore.properties` are ignored by Git. **Use this same key** for CI so people who installed the existing APK can update without losing data. Back both files up privately.
