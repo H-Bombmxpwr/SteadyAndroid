@@ -116,7 +116,7 @@ private fun FriendsHome(ui: FriendsUi, page: String, setPage: (String) -> Unit) 
 @Composable
 private fun FriendsSetup(ui: FriendsUi, close: () -> Unit) { with(ui) {
     var name by rememberSaveable { mutableStateOf("") }; var photo by remember { mutableStateOf<Picked?>(null) }; var working by remember { mutableStateOf(false) }
-    val invite by com.hunter.steady.DeepLinks.invite.collectAsState(); val pick = rememberPhotoPicker(256, square = true, onError = { vm.messages.post(it) }) { photo = it }
+    val invite by com.hunter.steady.DeepLinks.invite.collectAsState(); val pick = rememberPhotoPicker(256, crop = true, onError = { vm.messages.post(it) }) { photo = it }
     FriendsPage("Friends", { if (s.removed) close() else back() }) {
         if (s.removed) item { SteadyCard(tint = Tints.warn) { Text("Friends was turned off on this phone", fontWeight = FontWeight.Bold); Dim("That was done from another of your phones, or your account was removed. Your journal isn't affected.")
             TextButton({ act { social.forget() } }) { Text("Start again") } } }

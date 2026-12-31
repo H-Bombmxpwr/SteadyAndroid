@@ -161,15 +161,19 @@ fun Confirm(title: String, text: String, yes: String, danger: Boolean = true, on
 
 /** A photo to send: drawn again, which leaves behind where and when it was taken. */
 class Picked(val jpeg: ByteArray, val size: Pair<Int, Int>, val preview: Bitmap)
+private fun picked(b: Bitmap): Picked {
+    // JPEG has no see-through, which would come out black.
+    val flat = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888); android.graphics.Canvas(flat).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(b, 0f, 0f, null) }
+    return Picked(ByteArrayOutputStream().also { flat.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray(), flat.width to flat.height, flat)
+}
+/** With [crop], they choose which square of it to keep first, and it comes back [maxSide] by [maxSide]. */
 @Composable
-fun rememberPhotoPicker(maxSide: Int = 1440, square: Boolean = false, onError: (String) -> Unit, onPicked: (Picked) -> Unit): () -> Unit {
-    val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val done by rememberUpdatedState(onPicked)
+fun rememberPhotoPicker(maxSide: Int = 1440, crop: Boolean = false, onError: (String) -> Unit, onPicked: (Picked) -> Unit): () -> Unit {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val done by rememberUpdatedState(onPicked); var cropping by remember { mutableStateOf<Bitmap?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri ?: return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.Main) { val made = withContext(Dispatchers.IO) { decodeScaledBitmap(ctx, uri, if (square) maxSide * 3 else maxSide)?.let { b -> val c = if (square) { val n = minOf(b.width, b.height); Bitmap.createScaledBitmap(Bitmap.createBitmap(b, (b.width - n) / 2, (b.height - n) / 2, n, n), maxSide, maxSide, true) } else b
-            // JPEG has no see-through, which would come out black.
-            val flat = Bitmap.createBitmap(c.width, c.height, Bitmap.Config.ARGB_8888); android.graphics.Canvas(flat).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(c, 0f, 0f, null) }
-            Picked(ByteArrayOutputStream().also { flat.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray(), flat.width to flat.height, flat) } }
-            if (made == null) onError("That photo couldn't be read. Try another one.") else done(made) } }
+        scope.launch(Dispatchers.Main) { val b = withContext(Dispatchers.IO) { decodeScaledBitmap(ctx, uri, if (crop) 2048 else maxSide) }
+            if (b == null) onError("That photo couldn't be read. Try another one.") else if (crop) cropping = b else done(withContext(Dispatchers.IO) { picked(b) }) } }
+    cropping?.let { b -> CropPhoto(b, { cropping = null }) { c -> cropping = null; scope.launch(Dispatchers.Main) { done(withContext(Dispatchers.IO) { picked(b.cropped(c, maxSide)) }) } } }
     return { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 

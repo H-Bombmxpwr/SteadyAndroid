@@ -92,7 +92,7 @@ fun DevicesScreen(ui: FriendsUi) { with(ui) { var removing by remember { mutable
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FriendsSettings(ui: FriendsUi) { with(ui) { val ctx = LocalContext.current; var name by rememberSaveable { mutableStateOf(social.engine.myName) }; var off by remember { mutableStateOf(false) }; var working by remember { mutableStateOf(false) }; val mine = sealedPhoto(social, social.engine.avatarOf(me), 256)
-    val pick = rememberPhotoPicker(256, square = true, onError = { vm.messages.post(it) }) { social.engine.setProfile(social.engine.myName, it.jpeg) }
+    val pick = rememberPhotoPicker(256, crop = true, onError = { vm.messages.post(it) }) { social.engine.setProfile(social.engine.myName, it.jpeg) }
     /** The photo's own bytes again, since a profile is always sent whole. */
     fun save(photo: Boolean) = act { val old = if (photo) social.engine.avatarOf(me)?.let { social.engine.photo(it) } else null; social.engine.setProfile(name.trim(), old); social.shareNow() }
     val asks = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}; val can = Reminders.canPost(ctx); val earned = badges(vm, g).filter { it.earned && Shareable.ok(it) }

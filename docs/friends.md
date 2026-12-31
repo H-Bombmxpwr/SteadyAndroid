@@ -10,7 +10,7 @@ See how each other's day is going, talk, race through the week, and train togeth
 
 ## Turning it on
 
-Open **Friends** from the top of the dashboard, add your name and, if you like, a photo. There's no account, email or password: a key made on your phone is what makes it you.
+Open **Friends** from the top of the dashboard, add your name and, if you like, a photo. Drag and zoom to choose the part friends see. There's no account, email or password: a key made on your phone is what makes it you.
 
 To add someone, tap the **add friend** button at the top of Friends, then **Make an invite**. Send them the link, or let them scan the code. Each link works once, for one person, for a week.
 
