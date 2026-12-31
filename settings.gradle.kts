@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "SteadyAndroid"
-include(":domain", ":app")
+include(":domain", ":friends", ":app")
