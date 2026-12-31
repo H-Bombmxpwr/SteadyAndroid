@@ -69,12 +69,13 @@ private fun FriendsHome(ui: FriendsUi, page: String, setPage: (String) -> Unit) 
     val coaching = remember(s) { Coaching(s) }; val feed = remember(s, p, today) { social.feed(s, p, vm.tc) }
     FriendsPage("Friends", back, actions = {
         IconButton({ go("messages") }) { BadgedBox({ if (unread > 0) Badge { Text(if (unread > 99) "99+" else "$unread") } }) { Icon(Icons.AutoMirrored.Filled.Chat, if (unread > 0) "Messages, $unread new" else "Messages") } }
+        // Up here so it's in reach however many friends there are.
+        IconButton({ go("invite") }) { Icon(Icons.Default.PersonAdd, "Invite a friend") }
         IconButton({ go("settings") }) { Icon(Icons.Default.Settings, "Friends settings") }
     }) {
         item("strip") { Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             mine?.let { Column(Modifier.width(66.dp).clickable { go("preview") }, horizontalAlignment = Alignment.CenterHorizontally) { Face(me, 60.dp, it.todayFraction(today)); Text("You", style = MaterialTheme.typography.labelMedium) } }
             s.friends.forEach { f -> Column(Modifier.width(66.dp).clickable { go("friend/${f.id}") }, horizontalAlignment = Alignment.CenterHorizontally) { Face(f.id, 60.dp, s.status(f.id)?.todayFraction(today) ?: 0.0); Text(s.name(f.id), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
-            Column(Modifier.width(66.dp).clickable { go("invite") }, horizontalAlignment = Alignment.CenterHorizontally) { Box(Modifier.size(60.dp).clip(CircleShape).background(LocalSteady.current.surface2), contentAlignment = Alignment.Center) { Icon(Icons.Default.PersonAdd, null) }; Text("Invite", style = MaterialTheme.typography.labelMedium) }
         } }
         item("tabs") { Pages(listOf("Feed", "Compete", "Train"), page, { it }, setPage) }
         s.notice?.let { item("notice") { SteadyCard(tint = Tints.warn) { Text(it); TextButton({ social.engine.noticeRead() }) { Text("OK") } } } }
