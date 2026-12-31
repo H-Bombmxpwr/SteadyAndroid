@@ -33,7 +33,7 @@ import kotlin.coroutines.resume
     val applied: Map<String, Int> = emptyMap(), val appliedFor: String? = null, val coachName: String? = null,
     val handledOffers: List<String> = emptyList(), val hidden: List<String> = emptyList(), val told: List<String> = emptyList(),
     val pairs: Map<String, PairStreak> = emptyMap(), val results: List<ChallengeResult> = emptyList(), val steps: Map<String, Int> = emptyMap(),
-    val seenAnnouncement: String? = null, val seenNews: Long = 0,
+    val seenAnnouncement: String? = null, val seenNews: Long = 0, val askedAlerts: Boolean = false,
 )
 
 /** Something that just came in while Steady is open. */

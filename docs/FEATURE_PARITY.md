@@ -41,7 +41,7 @@ Emulator = Android 16 (API 36) arm64 AVD, debug and R8-minified release builds, 
 | AppShortcuts (Siri) | res/xml/shortcuts.xml + steady:// deep links | — | D/I |
 | Widgets: Today / Protein / Grocery | widget/Widgets.kt (Glance) | — | I (grocery check-off from widget: N) |
 | AppLock / PrivacyShield | platform/AppLock.kt, Private.kt (FLAG_SECURE) | — | I |
-| SocialService / Friends | Friends.kt (honest not-configured screen) | — | N/S |
+| SocialService / Friends | friends module (Client, Seal, Wire) + platform/Social.kt, through SteadyServer | SealTest, SocialTest, LiveTest | done |
 | TimelapseService | platform/Photos.kt (Media3) | — | I |
 | WeatherService | platform/Services.kt (manual + Open-Meteo) | — | I |
 | PlaceLocator | — | — | N |
@@ -63,7 +63,7 @@ Emulator = Android 16 (API 36) arm64 AVD, debug and R8-minified release builds, 
 | CycleViews | Private.kt | I |
 | PresetsView, WorkoutLibrary, ExerciseExtras, ExerciseHistory, PlannedWorkoutFormView, SweatTestView | Workouts.kt | V (tab renders) / I |
 | SettingsView + sub-settings | Settings.kt, DataSettings.kt, HealthSettings.kt, Reminders.kt | I |
-| FriendsViews | Friends.kt | N/S |
+| FriendsViews | Friends.kt, FriendsChat.kt, FriendsTraining.kt, FriendsSettings.kt | done |
 
 ## Source tests
 
@@ -75,6 +75,6 @@ Emulator = Android 16 (API 36) arm64 AVD, debug and R8-minified release builds, 
 | FoodPlanningTests | 28 | 22 (6 need AI planner / progress / widget journal / FoodBackup) |
 | MealPlanEngineTests (+Iron, AthleteProtein) | 67 | 67 |
 | ProgressionTests | 14 | 14 |
-| SocialTests | 9 | 0 (Friends not implemented) |
+| SocialTests | 9 | 19, plus 7 for the format and 5 against a real server |
 | WorkoutScheduleTests | 9 | 9 |
 | UI tests (21) | 21 | 0 as instrumented tests; key journeys exercised manually on emulator (see BUILD_STATUS) |

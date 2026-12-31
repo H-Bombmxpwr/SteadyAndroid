@@ -145,9 +145,9 @@ fun FriendsUi.PickFriends(selected: Set<String>, among: List<String> = s.friends
 /** A day and a time, as two buttons that open Android's own pickers. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WhenRow(day: LocalDate, minutes: Int, first: LocalDate = LocalDate.now(), onChange: (LocalDate, Int) -> Unit) {
+fun WhenRow(day: LocalDate, minutes: Int, first: LocalDate = LocalDate.now(), label: Boolean = true, onChange: (LocalDate, Int) -> Unit) {
     var pickingDay by remember { mutableStateOf(false) }; var pickingTime by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text("When", Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { if (label) Text("When", Modifier.weight(1f))
         OutlinedButton(onClick = { pickingDay = true }) { Text(day.format(DateTimeFormatter.ofPattern("EEE, MMM d"))) }; OutlinedButton(onClick = { pickingTime = true }) { Text(ClockText.format(minutes)) } }
     if (pickingDay) { val state = rememberDatePickerState(day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), selectableDates = object : SelectableDates { override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= first.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() })
         DatePickerDialog({ pickingDay = false }, confirmButton = { TextButton({ state.selectedDateMillis?.let { onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate(), minutes) }; pickingDay = false }) { Text("Done") } }) { DatePicker(state) } }
@@ -173,8 +173,8 @@ fun rememberPhotoPicker(maxSide: Int = 1440, square: Boolean = false, onError: (
     return { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
-fun ago(at: Instant): String = android.text.format.DateUtils.getRelativeTimeSpanString(at.toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
-fun dayWords(d: LocalDate): String { val today = LocalDate.now(); return when (d) { today -> "Today"; today.minusDays(1) -> "Yesterday"; else -> d.format(DateTimeFormatter.ofPattern(if (d.year == today.year) "EEE, MMM d" else "MMM d, yyyy")) } }
+fun ago(at: Instant): String = if (at > Instant.now().minusSeconds(60)) "Just now" else android.text.format.DateUtils.getRelativeTimeSpanString(at.toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
+fun dayWords(d: LocalDate): String { val today = LocalDate.now(); return when (d) { today -> "Today"; today.minusDays(1) -> "Yesterday"; today.plusDays(1) -> "Tomorrow"; else -> d.format(DateTimeFormatter.ofPattern(if (d.isAfter(today.minusMonths(6)) && d.isBefore(today.plusMonths(6))) "EEE, MMM d" else "MMM d, yyyy")) } }
 fun Instant.localDay(): LocalDate = atZone(ZoneId.systemDefault()).toLocalDate()
 fun Instant.clock(): String = atZone(ZoneId.systemDefault()).let { ClockText.format(it.hour * 60 + it.minute) }
 

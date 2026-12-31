@@ -32,6 +32,10 @@ A push to `main` also puts its APK on the front page of [steady.hxr.life](https:
 
 It needs a repository secret named `STEADY_BUILD_TOKEN`, with the same value as `BUILD_TOKEN` on the server. Without it, builds stay on GitHub only.
 
+## Waking the phone for friends' messages
+
+Add a repository secret named `GOOGLE_SERVICES_JSON` holding the whole contents of Firebase's `google-services.json` for `com.hunter.steady.android`. Without it the app still builds and Friends still works, but a closed app looks for messages only about every 15 minutes.
+
 ## One-time signing setup
 
 The existing `keystore/steady-release.jks` and `keystore.properties` are ignored by Git. **Use this same key** for CI so people who installed the existing APK can update without losing data. Back both files up privately.

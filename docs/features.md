@@ -56,7 +56,7 @@ See [Meal planning & prep](meal-planning.md): manual recipes and meal plans, pre
 
 ## Friends
 
-[Friends](friends.md) is not available yet. The Android screen is a placeholder for future backend work; it cannot join the iPhone app’s CloudKit sharing.
+[Friends](friends.md) on Android or iPhone see your goals and streak, message you, race through the week, run challenges, plan sessions with you and, if you agree, coach you. Everything shared is end-to-end encrypted.
 
 ## Tracking and stats
 
@@ -79,11 +79,11 @@ See [Integrations](integrations.md).
 
 ## Still being ported
 
-The current build does not include Friends, system-calendar export, complete AI meal planning and coaching screens, live recipe feeds, or the Month in Review poster. Android uses its own widgets and notifications rather than Siri, WidgetKit or Dynamic Island. Device-level checks for camera, biometrics, Health Connect, reminders and widgets are still listed as pending in the repository’s `docs/BUILD_STATUS.md`.
+The current build does not include system-calendar export, complete AI meal planning and coaching screens, live recipe feeds, or the Month in Review poster. Android uses its own widgets and notifications rather than Siri, WidgetKit or Dynamic Island. Device-level checks for camera, biometrics, Health Connect, reminders and widgets are still listed as pending in the repository’s `docs/BUILD_STATUS.md`.
 
 ## Private by design
 
-No account, no analytics, no advertising, and no Steady server. What does leave your phone — and when — is all on one page: [Your data & privacy](your-data.md).
+No account, no analytics and no advertising. The only Steady server is the one behind Friends, which is off until you turn it on and can't read what you share. What does leave your phone — and when — is all on one page: [Your data & privacy](your-data.md).
 
 Requires **Android 9 or later**. [Install a signed APK](getting-started.md).
 

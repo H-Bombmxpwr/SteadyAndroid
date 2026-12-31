@@ -32,10 +32,7 @@ UI driving helper used during verification: scratchpad `ui.py` (uiautomator dump
    domain/LegacyBackup.kt (idempotent by uid) + port testBackupRestoresPlanningWithoutDuplicates.
 3. **Widget grocery check-off** with command journal + `processed_op` idempotency (ShoppingSnapshot/Command already
    in domain) + testWidgetCommandsAreAppliedOnceAndDropStaleItems.
-4. **Friends**: backend/ (Firebase: firestore.rules deny-by-default, indexes, Functions in TypeScript for invite
-   create/accept (hashed expiring tokens), revoke/block, rate-limited messages (30/friend/day), challenges with
-   member-only metric docs and TTL, account deletion; emulator tests with 3 users) + Android client gated on
-   google-services.json; port Social.swift + SocialTests (9).
+4. **Friends**: done, through SteadyServer. See friends.md. Real notifications and invite links that open the app only work in the signed build.
 5. **Calendar sync** (CalendarSync.swift → CalendarContract, owned recurring events, cleanup on unschedule).
 6. Month in Review poster (MonthlyWrapView.swift) with local render + share; sleep card from Health Connect;
    RecipeDiscovery RSS feeds; StoreFinder/Places (configurable); aisle/price entry UI in Groceries.

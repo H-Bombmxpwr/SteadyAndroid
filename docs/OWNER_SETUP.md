@@ -19,10 +19,12 @@ Owner-funded AI: deploy a proxy that forwards `POST /v1/generate?model=…` bodi
 budgets and abuse limits, then build with `./gradlew :app:assembleRelease -Psteady.aiProxyUrl=https://your-proxy`.
 Never put a raw API key in the APK.
 
-## Friends (not built yet)
-Needs: a Firebase project (Auth email/password, Firestore, Functions, Storage, FCM), the Android app registered with
-package `com.hunter.steady.android` + your signing SHA-256, `google-services.json` in `app/`, and an HTTPS domain for
-invite App Links (`/.well-known/assetlinks.json`). Billing (Blaze) is required for Functions.
+## Friends
+The server is the SteadyServer repository, live at steady.hxr.life. Only cloud messaging is used from Firebase: put
+`google-services.json` for `com.hunter.steady.android` in `app/` (gitignored), or its contents in the
+`GOOGLE_SERVICES_JSON` secret for CI. To try a local server from the emulator, build with
+`-Psteady.friendsServer=http://10.0.2.2:8080`. The server's `ANDROID_CERT_SHA256` must match the release key for
+invite links to open the app.
 
 ## Weather
 Open-Meteo's free endpoint is non-commercial. For a commercial Play release, buy an Open-Meteo plan or swap the

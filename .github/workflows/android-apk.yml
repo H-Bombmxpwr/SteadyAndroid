@@ -26,7 +26,7 @@ jobs:
         run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Test
-        run: ./gradlew --no-daemon --no-configuration-cache :domain:test :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --no-configuration-cache :domain:test :friends:test :app:testDebugUnitTest
       - name: Build signed release APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -34,6 +34,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [[ -z "${!name}" ]]; then
@@ -41,6 +42,9 @@ jobs:
               exit 1
             fi
           done
+          if [[ -z "$GOOGLE_SERVICES_JSON" ]]; then
+            echo "::warning::GOOGLE_SERVICES_JSON isn't set, so in this build friends' messages can't wake a closed app. See docs/ci-builds.md."
+          fi
           umask 077
           trap 'rm -f "$ANDROID_SIGNING_STORE_FILE"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_SIGNING_STORE_FILE"

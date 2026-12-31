@@ -1,15 +1,5 @@
-# iOS ↔ Android Friends migration plan (not executed)
+# iPhone and Android Friends
 
-Today iOS Friends uses CloudKit zone sharing + CKShare (SocialService.swift, SocialAppDelegate.swift). Android
-can't join those shares. Plan:
+Done differently from the Firebase plan that used to be here. Both apps now use Steady's own server (the private SteadyServer repo), which carries messages it can't read. Firebase is only used to wake Android phones.
 
-1. Ship the Firebase backend (Auth, Firestore rules, Functions for invites/accept/revoke/messages/challenges, FCM).
-2. iOS update adds a Firebase-backed social client behind a feature flag; users opt in, create an account, and
-   re-invite friends with new HTTPS invite links. No personal logs migrate — only the opted-in status payload
-   (goal ratios, streak if shared, 35 daily scores) that SocialService already publishes.
-3. Dual-run period: iOS shows both CloudKit friends and new Friends; prompts CloudKit-only friends to re-connect.
-4. Retire CloudKit sharing; delete old shares/zones on device.
-
-Touchpoints: SocialService.swift (publish/refresh), Social.swift (status/score/challenge models — reuse as the wire
-contract), FriendsViews.swift (invite flow), SocialAppDelegate.swift (push → FCM). Cross-platform friendship is a
-release dependency until both clients ship.
+iPhone friends move over by themselves: an updated iPhone puts its server ID and keys in the profile its friends already read in iCloud, and two updated phones find each other that way. Friends who haven't updated stay on iCloud for one release. Android phones and iPhones still on iCloud don't see each other.

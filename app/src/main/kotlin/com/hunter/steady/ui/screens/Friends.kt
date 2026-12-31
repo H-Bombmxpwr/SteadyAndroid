@@ -59,6 +59,10 @@ private fun FriendsHome(ui: FriendsUi, page: String, setPage: (String) -> Unit) 
     val problem by social.problem.collectAsState(); val syncing by social.syncing.collectAsState(); val waitingInvite by com.hunter.steady.DeepLinks.invite.collectAsState()
     val mine = remember(g, s.me, p.steps) { social.myStatus(g) }
     LaunchedEffect(Unit) { social.refresh() }
+    var news by remember { mutableStateOf<Announcement?>(null) }; LaunchedEffect(Unit) { news = runCatching { social.engine.announcements() }.getOrNull()?.firstOrNull() }
+    // Once, when there's someone to hear from.
+    val ctx = LocalContext.current; val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(s.friends.isEmpty()) { if (s.friends.isNotEmpty() && !p.askedAlerts) { social.update { it.copy(askedAlerts = true) }; if (android.os.Build.VERSION.SDK_INT >= 33 && !Reminders.canPost(ctx)) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) } }
     LaunchedEffect(waitingInvite) { if (waitingInvite != null) go("invite") }
     val unread = remember(s) { (s.friends.filter { !it.muted }.map { Chat(it.id) } + s.lists.groups.filter { !it.muted }.map { Chat(group = it.id) }).sumOf(s::unread) }
     var limit by rememberSaveable { mutableIntStateOf(25) }; var confirmEnd by remember { mutableStateOf(false) }
@@ -75,6 +79,7 @@ private fun FriendsHome(ui: FriendsUi, page: String, setPage: (String) -> Unit) 
         item("tabs") { Pages(listOf("Feed", "Compete", "Train"), page, { it }, setPage) }
         s.notice?.let { item("notice") { SteadyCard(tint = Tints.warn) { Text(it); TextButton({ social.engine.noticeRead() }) { Text("OK") } } } }
         problem?.let { item("problem") { SteadyCard(tint = Tints.warn) { Text(it, style = MaterialTheme.typography.bodySmall); TextButton({ vm.launch { social.refresh() } }, enabled = !syncing) { Text(if (syncing) "Trying…" else "Try again") } } } }
+        news?.takeIf { it.id.toString() != p.seenAnnouncement }?.let { a -> item("news") { SteadyCard(tint = Tints.sleep, onClick = { go("news") }) { Dim("News from Steady"); Text(a.title, fontWeight = FontWeight.SemiBold); Text(a.body, maxLines = 3, overflow = TextOverflow.Ellipsis) } } }
         when (page) {
             "Feed" -> {
                 if (waitsForMe(ui, coaching)) item("waiting") { SteadyCard { SectionHeader("Waiting for you"); CoachAttention(ui, coaching) { confirmEnd = true }; TrainingRows(ui, unansweredOnly = true) } }
@@ -122,7 +127,9 @@ private fun FriendsSetup(ui: FriendsUi, close: () -> Unit) { with(ui) {
                 Box(Modifier.size(72.dp).clip(CircleShape).background(LocalSteady.current.surface2).clickable(onClickLabel = "Choose a photo", onClick = pick), contentAlignment = Alignment.Center) { photo?.let { Image(it.preview.asImageBitmap(), "Your photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Default.AddAPhoto, "Choose a photo") }
                 Spacer(Modifier.width(12.dp)); OutlinedTextField(name, { name = it.take(40) }, Modifier.weight(1f), label = { Text("Your name") }, singleLine = true)
             }
-            PrimaryButton(if (working) "Setting up…" else "Turn on Friends", enabled = name.isNotBlank() && !working) { working = true; vm.launch { try { social.turnOn(name, photo?.jpeg) } catch (e: Exception) { vm.messages.post(Social.words(e)) } finally { working = false } } }
+            PrimaryButton(if (working) "Setting up…" else "Turn on Friends", enabled = name.isNotBlank() && !working) { working = true; vm.launch { try { social.turnOn(name, photo?.jpeg)
+                // They were told this makes them friends.
+                invite?.let { i -> try { social.engine.accept(i, social.engine.myName); social.shareSoon() } finally { com.hunter.steady.DeepLinks.invite.value = null } } } catch (e: Exception) { vm.messages.post(Social.words(e)) } finally { working = false } } }
             Dim("No account or email. A key made on this phone is what makes it you.")
         } }
         item { SteadyCard {

@@ -24,7 +24,7 @@ See [installation instructions](INSTALL_INSTRUCTIONS.md) for phone setup. Local 
 - **Android integrations**: Health Connect import/write controls, home-screen widgets, launcher shortcuts and local reminders.
 - **Privacy**: local storage, optional biometrics/PIN, and manual backups with optional password protection. Android automatic backup is disabled.
 
-Friends, system-calendar export, complete AI planning/coaching and the Month in Review poster are not available yet. The [parity matrix](docs/FEATURE_PARITY.md) and [build status](docs/BUILD_STATUS.md) record implementation and device-verification limits.
+System-calendar export, complete AI planning/coaching and the Month in Review poster are not available yet. The [parity matrix](docs/FEATURE_PARITY.md) and [build status](docs/BUILD_STATUS.md) record implementation and device-verification limits.
 
 ## Documentation
 
@@ -57,6 +57,6 @@ APKs are written under `app/build/outputs/apk/`. Release signing uses environmen
 - `app/` — Compose UI, Room persistence, Android integrations and backups. `SteadyRepository.mutate` is the transactional mutation path.
 - `docs/` — Android user guides and theme, alongside the existing uppercase engineering records.
 - `.github/workflows/` — signed APK builds and documentation checks/optional Pages deployment.
-- `backend/` — reserved for future Friends service work.
+- `friends/` — end-to-end encrypted Friends: keys, sealing, and syncing with SteadyServer.
 
 The iPhone source remains the separate `75` project (port baseline `53eab913d5756b650a652f2274e07daa2c8685b3`). See [data model mapping](docs/DATA_MODEL_MAP.md), [decisions](docs/DECISIONS.md), [iPhone import gaps](docs/IOS_EXPORT_GAPS.md), and [resume notes](docs/RESUME.md).
