@@ -8,7 +8,7 @@ Three modes — **Weight Loss**, **Athlete**, and **General Health** — share f
 
 ## Download a signed APK
 
-Every push triggers [Signed Android APK](https://github.com/H-Bombmxpwr/SteadyAndroid/actions/workflows/android-apk.yml). Open a successful run, download the **Steady-Android-RUN-SHA** artifact, unzip it, and install the APK on Android 9 or newer. Each artifact includes a SHA-256 checksum and is retained for 90 days. GitHub sign-in is needed to download artifacts; the extracted APK can be shared directly.
+Every push to `main` triggers [Signed Android APK](https://github.com/H-Bombmxpwr/SteadyAndroid/actions/workflows/android-apk.yml). Open a successful run, download the **Steady-Android-RUN-SHA** artifact, unzip it, and install the APK on Android 9 or newer. Each artifact includes a SHA-256 checksum and is retained for 90 days. GitHub sign-in is needed to download artifacts; the extracted APK can be shared directly.
 
 **Owner: configure the four signing secrets once** using [Builds & downloads](docs/ci-builds.md#one-time-signing-setup). CI uses the existing release key and increasing version codes so updates preserve installed users' data. A missing signing secret fails the build rather than producing an unsigned download.
 

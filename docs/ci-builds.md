@@ -1,13 +1,13 @@
 ---
 title: Builds & downloads
-summary: Signed APKs for every push, one-time signing secrets, versioning and the documentation site.
+summary: Signed APKs for every push to main, one-time signing secrets, versioning and the documentation site.
 ---
 
 <!-- should be done already -->
 
 # Builds & downloads
 
-The **Signed Android APK** workflow runs for every push to any branch or tag, with no path filter, and can also be started manually. Each event builds the pushed tip; a push containing several commits produces one APK for the final commit. Local commits must be pushed to reach GitHub.
+The **Signed Android APK** workflow runs for every push to `main`, with no path filter. Other branches and tags don't build by themselves; to get an APK from one, start the workflow manually and choose that branch. Each event builds the pushed tip; a push containing several commits produces one APK for the final commit. Local commits must be pushed to reach GitHub.
 
 ## Download a build
 
@@ -28,7 +28,7 @@ On Linux use `sha256sum -c` instead.
 
 ## The newest build on steady.hxr.life
 
-A push to `main` also puts its APK on the front page of [steady.hxr.life](https://steady.hxr.life), where anyone can download it without a GitHub account. The site keeps only the newest one, so keep unfinished work on another branch: those build here but aren't uploaded.
+A push to `main` also puts its APK on the front page of [steady.hxr.life](https://steady.hxr.life), where anyone can download it without a GitHub account. The site keeps only the newest one, so keep unfinished work on another branch: a build started manually there isn't uploaded.
 
 It needs a repository secret named `STEADY_BUILD_TOKEN`, with the same value as `BUILD_TOKEN` on the server. Without it, builds stay on GitHub only.
 

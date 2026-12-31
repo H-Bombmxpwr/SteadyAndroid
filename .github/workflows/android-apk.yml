@@ -1,9 +1,10 @@
 name: Signed Android APK
 
-# Every pushed branch/tag tip gets a build, including documentation-only changes.
-# Local commits run here once pushed. PR code never receives release credentials.
+# Every push to main gets a build, including documentation-only changes. Other
+# branches build only when started by hand. PR code never receives release credentials.
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
